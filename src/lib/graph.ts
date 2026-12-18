@@ -3,7 +3,7 @@
 // MSAL v3 – same version as Family Expense App - India (v5 needs an extra redirect-bridge page)
 import { PublicClientApplication, InteractionRequiredAuthError, type AccountInfo } from '@azure/msal-browser';
 import { config } from '../config';
-import type { Entry, Settings } from './types';
+import type { Entry } from './types';
 import { dayName, fromSerial, parseDate, toSerial } from './dates';
 import { round2 } from './format';
 
@@ -219,29 +219,107 @@ export async function deleteEntry(e: Entry) {
   await g(`${base}${T()}/rows/itemAt(index=${i})`, { method: 'DELETE' });
 }
 
-// ---------- settings sheet (A1 label, B1 JSON) ----------
+// ---------- list sheets: Categories, People, Payment methods, Settings ----------
+// Each is an Excel table on its own sheet. Rows can be typed in Excel or added from the app.
 
-export async function loadSettings(): Promise<Partial<Settings> | null> {
+export const LISTS = {
+  categories: { table: 'Categories', cols: ['Category', 'Colour', 'Favourite'] },
+  people: { table: 'People', cols: ['Person', 'Colour'] },
+  vias: { table: 'PaymentMethods', cols: ['Spent Via'] },
+  settings: { table: 'Settings', cols: ['Setting', 'Value'] },
+} as const;
+export type ListName = keyof typeof LISTS;
+
+export const SETTING_KEYS = { savingsTarget: 'Savings target %', salaryNextMonth: 'Salary counts for next month' } as const;
+
+interface TableData { head: string[]; rows: unknown[][]; blankFirst: boolean }
+
+async function readTable(table: string): Promise<TableData | null> {
   const base = await wb();
+  const t = `/tables/${encodeURIComponent(table)}`;
   try {
-    const r = await g<{ values: unknown[][] }>(`${base}/worksheets/${encodeURIComponent(config.settingsSheet)}/range(address='B1')?$select=values`);
-    const s = String(r.values?.[0]?.[0] ?? '');
-    return s ? JSON.parse(s) : null;
+    const [head, body] = await Promise.all([
+      g<{ values: unknown[][] }>(`${base}${t}/headerRowRange?$select=values`),
+      g<{ values: unknown[][] }>(`${base}${t}/dataBodyRange?$select=values`),
+    ]);
+    const blank = (r: unknown[]) => !r.some((c) => c !== '' && c !== null);
+    return {
+      head: head.values[0].map((x) => String(x).trim()),
+      rows: body.values.filter((r) => !blank(r)),
+      blankFirst: body.values.length === 1 && blank(body.values[0]),
+    };
   } catch (e) {
-    if ((e as { status?: number }).status === 404) return null;
+    if ((e as { status?: number }).status === 404) return null; // sheet/table not there
     throw e;
   }
 }
 
-export async function saveSettings(s: Settings) {
+const str = (v: unknown) => String(v ?? '').trim();
+const yes = (v: unknown) => /^(yes|y|true|1|ja|★)$/i.test(str(v));
+
+export interface Lists {
+  categories?: { name: string; color: string; fav: boolean }[];
+  people?: { name: string; color: string }[];
+  vias?: string[];
+  savingsTarget?: number;
+  salaryNextMonth?: boolean;
+}
+
+export async function loadLists(): Promise<Lists> {
+  const [c, p, v, st] = await Promise.all([
+    readTable(LISTS.categories.table), readTable(LISTS.people.table), readTable(LISTS.vias.table), readTable(LISTS.settings.table),
+  ]);
+  const out: Lists = {};
+  const col = (d: TableData, name: string) => d.head.indexOf(name);
+  if (c) {
+    const [n, k, f] = ['Category', 'Colour', 'Favourite'].map((x) => col(c, x));
+    out.categories = c.rows.map((r) => ({ name: str(r[n]), color: k >= 0 ? str(r[k]) : '', fav: f >= 0 && yes(r[f]) })).filter((x) => x.name);
+  }
+  if (p) {
+    const [n, k] = ['Person', 'Colour'].map((x) => col(p, x));
+    out.people = p.rows.map((r) => ({ name: str(r[n]), color: k >= 0 ? str(r[k]) : '' })).filter((x) => x.name);
+  }
+  if (v) {
+    const n = col(v, 'Spent Via');
+    out.vias = v.rows.map((r) => str(r[n >= 0 ? n : 0])).filter(Boolean);
+  }
+  if (st) {
+    const [n, k] = ['Setting', 'Value'].map((x) => col(st, x));
+    for (const r of st.rows) {
+      const key = str(r[n]);
+      if (key === SETTING_KEYS.savingsTarget) {
+        const num = parseFloat(str(r[k]).replace('%', '').replace(',', '.'));
+        if (isFinite(num)) out.savingsTarget = num <= 1 ? Math.round(num * 100) : Math.round(num);
+      }
+      if (key === SETTING_KEYS.salaryNextMonth) out.salaryNextMonth = yes(r[k]);
+    }
+  }
+  return out;
+}
+
+function toRow(head: string[], rec: Record<string, unknown>): unknown[] {
+  return head.map((h) => (h in rec ? rec[h] : ''));
+}
+
+/** add a row, or change the first row whose first column equals `key` */
+export async function upsertListRow(list: ListName, rec: Record<string, unknown>) {
+  const { table, cols } = LISTS[list];
+  const d = await readTable(table);
+  if (!d) throw new Error(`The Excel file has no "${table}" table`);
   const base = await wb();
-  const sheet = encodeURIComponent(config.settingsSheet);
-  const body = JSON.stringify({ values: [['App settings (JSON) – edited by the app', JSON.stringify(s)]] });
-  try {
-    await g(`${base}/worksheets/${sheet}/range(address='A1:B1')`, { method: 'PATCH', body });
-  } catch (e) {
-    if ((e as { status?: number }).status !== 404) throw e;
-    await g(`${base}/worksheets/add`, { method: 'POST', body: JSON.stringify({ name: config.settingsSheet }) });
-    await g(`${base}/worksheets/${sheet}/range(address='A1:B1')`, { method: 'PATCH', body });
+  const t = `/tables/${encodeURIComponent(table)}`;
+  const keyCol = d.head.indexOf(cols[0]);
+  const key = str(rec[cols[0]]).toLowerCase();
+  const i = d.rows.findIndex((r) => str(r[keyCol]).toLowerCase() === key);
+  if (i >= 0) {
+    const merged: Record<string, unknown> = Object.fromEntries(d.head.map((h, j) => [h, d.rows[i][j]]));
+    Object.assign(merged, rec);
+    // rows were filtered for blanks; a blank first row shifts the index by one
+    const idx = i + (d.blankFirst ? 1 : 0);
+    await g(`${base}${t}/rows/itemAt(index=${idx})`, { method: 'PATCH', body: JSON.stringify({ values: [toRow(d.head, merged)] }) });
+  } else if (d.blankFirst) {
+    await g(`${base}${t}/rows/itemAt(index=0)`, { method: 'PATCH', body: JSON.stringify({ values: [toRow(d.head, rec)] }) });
+  } else {
+    await g(`${base}${t}/rows`, { method: 'POST', body: JSON.stringify({ values: [toRow(d.head, rec)] }) });
   }
 }

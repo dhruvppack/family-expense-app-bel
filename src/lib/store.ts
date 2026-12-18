@@ -158,17 +158,12 @@ export function sync(): Promise<void> {
     emit({ sync: { ...state.sync, state: 'syncing' } });
     try {
       await flushOutbox();
-      const [entries, remoteSettings] = await Promise.all([G().then((g) => g.loadEntries()), G().then((g) => g.loadSettings()).catch(() => null)]);
+      const [entries, lists] = await Promise.all([G().then((g) => g.loadEntries()), G().then((g) => g.loadLists())]);
       // keep any entries still waiting to be written
       const pending = state.entries.filter((e) => e.pending);
       emit({ entries: sortEntries([...entries, ...pending]), sync: { state: 'idle', last: Date.now() } });
-      if (remoteSettings) {
-        const merged = { ...state.settings, ...remoteSettings, theme: state.settings.theme };
-        emit({ settings: mergeCategories(merged) });
-        set(K + 'settings', state.settings);
-      } else {
-        emit({ settings: mergeCategories(state.settings) });
-      }
+      emit({ settings: mergeCategories(applyLists(state.settings, lists)) });
+      set(K + 'settings', state.settings);
       persist();
     } catch (e) {
       emit({ sync: { ...state.sync, state: 'error', error: (e as Error).message } });
@@ -179,7 +174,28 @@ export function sync(): Promise<void> {
   return syncing;
 }
 
-/** categories / payment methods / people found in Excel but not yet in settings get added */
+/** lists typed in the Excel sheets are the source of truth for categories, people and payment methods */
+function applyLists(s: Settings, l: import('./graph').Lists): Settings {
+  const next = { ...s };
+  if (l.categories?.length) {
+    const used = new Set<string>();
+    next.categories = l.categories.map((c) => {
+      const color = /^#[0-9a-f]{6}$/i.test(c.color) ? c.color : colorFor(c.name, used);
+      used.add(color);
+      return { name: c.name, color, fav: c.fav };
+    });
+  }
+  if (l.people?.length) {
+    const old = new Map(s.people.map((p) => [p.name, p.color]));
+    next.people = l.people.map((p) => ({ name: p.name, color: /^#[0-9a-f]{6}$/i.test(p.color) ? p.color : old.get(p.name) || '#6E7F99' }));
+  }
+  if (l.vias?.length) next.vias = l.vias;
+  if (l.savingsTarget !== undefined) next.savingsTarget = l.savingsTarget;
+  if (l.salaryNextMonth !== undefined) next.salaryNextMonth = l.salaryNextMonth;
+  return next;
+}
+
+/** categories / payment methods / people used in entries but missing from the lists get added */
 function mergeCategories(s: Settings): Settings {
   const cats = [...s.categories];
   const used = new Set(cats.map((c) => c.color));
@@ -285,17 +301,37 @@ function bumpRecent(cat: string) {
 
 // ---------- settings ----------
 
-let settingsTimer: ReturnType<typeof setTimeout> | undefined;
+/** change settings; list changes are written to their Excel sheet right away */
 export function updateSettings(patch: Partial<Settings>) {
-  emit({ settings: { ...state.settings, ...patch } });
+  const prev = state.settings;
+  emit({ settings: { ...prev, ...patch } });
   if (patch.theme) applyTheme(patch.theme);
   set(K + 'settings', state.settings);
   if (demoMode) return;
-  clearTimeout(settingsTimer);
-  settingsTimer = setTimeout(() => {
-    G().then((g) => g.saveSettings(state.settings)).catch((e) => toast('Settings not saved to Excel: ' + e.message, 'error'));
-  }, 800);
+  const next = state.settings;
+  const jobs: [import('./graph').ListName, Record<string, unknown>][] = [];
+  if (patch.categories) {
+    for (const c of next.categories) {
+      const o = prev.categories.find((x) => x.name === c.name);
+      if (!o || o.color !== c.color || !!o.fav !== !!c.fav) jobs.push(['categories', { Category: c.name, Colour: c.color, Favourite: c.fav ? 'Yes' : 'No' }]);
+    }
+  }
+  if (patch.people) {
+    for (const p of next.people) {
+      const o = prev.people.find((x) => x.name === p.name);
+      if (!o || o.color !== p.color) jobs.push(['people', { Person: p.name, Colour: p.color }]);
+    }
+  }
+  if (patch.vias) for (const v of next.vias) if (!prev.vias.includes(v)) jobs.push(['vias', { 'Spent Via': v }]);
+  if (patch.savingsTarget !== undefined && patch.savingsTarget !== prev.savingsTarget) jobs.push(['settings', { Setting: 'Savings target %', Value: next.savingsTarget }]);
+  if (patch.salaryNextMonth !== undefined && patch.salaryNextMonth !== prev.salaryNextMonth) jobs.push(['settings', { Setting: 'Salary counts for next month', Value: next.salaryNextMonth ? 'Yes' : 'No' }]);
+  if (!jobs.length) return;
+  listQueue = listQueue.then(async () => {
+    const g = await G();
+    for (const [list, rec] of jobs) await g.upsertListRow(list, rec);
+  }).catch((e) => toast('Not saved to Excel: ' + (e as Error).message, 'error'));
 }
+let listQueue: Promise<void> = Promise.resolve();
 
 export function applyTheme(t: Settings['theme']) {
   const dark = t === 'dark' || (t === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);

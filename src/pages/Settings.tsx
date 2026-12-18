@@ -112,6 +112,7 @@ export default function Settings() {
               </div>
               <p className="note" style={{ margin: 0 }}>Rule: everything paid via Bank Acc is a fixed cost; every other method is variable. Income rows are neither.</p>
               <AddRow value={newVia} onChange={setNewVia} onAdd={addVia} placeholder="New payment method" />
+              <p className="note" style={{ margin: 0 }}>Also editable in the <b>PaymentMethods</b> sheet.</p>
             </Card>
 
             <Card>
@@ -125,6 +126,7 @@ export default function Settings() {
                 ))}
               </div>
               <AddRow value={newPerson} onChange={setNewPerson} onAdd={addPerson} placeholder="New person" />
+              <p className="note" style={{ margin: 0 }}>Also editable in the <b>People</b> sheet.</p>
             </Card>
           </div>
 
@@ -146,7 +148,7 @@ export default function Settings() {
             </div>
             {!showAllCats && !catQ && cats.length > 12 && <button className="btn" onClick={() => setShowAllCats(true)}>Show all {cats.length} categories</button>}
             <AddRow value={newCat} onChange={setNewCat} onAdd={addCat} placeholder="New category" />
-            <p className="note" style={{ margin: 0 }}>Colours and ★ favourites are saved in the workbook’s {config.settingsSheet} sheet so every device sees the same list.</p>
+            <p className="note" style={{ margin: 0 }}>This list is the <b>Categories</b> sheet in the Excel file. Add many at once there (Category, Colour like #2E9E5B, Favourite Yes/No) – the app picks them up at the next sync.</p>
           </Card>
         </div>
       </div>

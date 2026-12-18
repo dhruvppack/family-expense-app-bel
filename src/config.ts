@@ -15,8 +15,6 @@ export const config = {
   workbookName: (env.VITE_WORKBOOK as string) || 'Family Expense App - Belgium.xlsx',
   /** Excel table on the main sheet */
   table: 'Expenses',
-  /** sheet that holds app settings (categories, people, payment methods…) as JSON */
-  settingsSheet: 'Settings',
 };
 
 /** Sample data only, nothing saved: open the app link with ?demo */
