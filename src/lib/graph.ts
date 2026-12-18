@@ -165,8 +165,10 @@ async function readRows(): Promise<unknown[][]> {
   h.forEach((name, i) => (colIndex[name] = i));
   const missing = COLS.filter((c) => colIndex[c] === undefined);
   if (missing.length) throw new Error(`Excel table "${config.table}" is missing column(s): ${missing.join(', ')}`);
-  // an empty table has one blank data row
-  return body.values.filter((r) => r.some((c) => c !== '' && c !== null));
+  // a new, empty Excel table has one blank data row: the first entry is written into it
+  const blank = (r: unknown[]) => !r.some((c) => c !== '' && c !== null);
+  blankFirstRow = body.values.length === 1 && blank(body.values[0]);
+  return body.values.filter((r) => !blank(r));
 }
 
 export async function loadEntries(): Promise<Entry[]> {
@@ -179,8 +181,15 @@ export async function loadEntries(): Promise<Entry[]> {
   return out;
 }
 
+let blankFirstRow = false;
+
 export async function addEntry(e: Entry) {
   const base = await wb();
+  if (blankFirstRow) {
+    await g(`${base}${T()}/rows/itemAt(index=0)`, { method: 'PATCH', body: JSON.stringify({ values: [entryToRow(e)] }) });
+    blankFirstRow = false;
+    return;
+  }
   await g(`${base}${T()}/rows`, { method: 'POST', body: JSON.stringify({ values: [entryToRow(e)] }) });
 }
 

@@ -7,7 +7,7 @@ export const config = {
   clientId: (env.VITE_CLIENT_ID as string) || '',
   tenantId: (env.VITE_TENANT_ID as string) || 'organizations',
   /** e.g. contoso.sharepoint.com */
-  spHost: (env.VITE_SP_HOST as string) || '',
+  spHost: (env.VITE_SP_HOST as string) || 'propac2805.sharepoint.com',
   /** server-relative site path, e.g. /sites/Family */
   sitePath: (env.VITE_SITE_PATH as string) || '/sites/Family',
   /** path of the workbook inside the site's "Shared Documents" library */
