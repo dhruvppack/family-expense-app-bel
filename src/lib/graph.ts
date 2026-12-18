@@ -176,7 +176,16 @@ async function readRows(): Promise<unknown[][]> {
 }
 
 export async function loadEntries(): Promise<Entry[]> {
-  const rows = await readRows();
+  let rows: unknown[][];
+  try {
+    rows = await readRows();
+  } catch (e) {
+    // the workbook was replaced (new item id): look it up again by its path
+    if ((e as { status?: number }).status !== 404 || !ids) throw e;
+    ids = null;
+    localStorage.removeItem('fea.graphIds');
+    rows = await readRows();
+  }
   const out: Entry[] = [];
   rows.forEach((r, i) => {
     const e = rowToEntry(r, i);
