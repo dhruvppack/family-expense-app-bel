@@ -57,12 +57,12 @@ export default function Settings() {
             <Card>
               <div className="hd"><h2>Data source</h2><span className={'delta ' + (demoMode ? 'warnc' : sy.state === 'error' ? 'bad' : 'good')}>{demoMode ? 'Demo mode' : sy.state === 'error' ? 'Not synced' : 'Connected'}</span></div>
               {demoMode ? (
-                <p className="note" style={{ margin: 0 }}>Running with sample data on this device only. Once the Microsoft app registration is set up, the app reads and writes the Excel file on SharePoint instead.</p>
+                <p className="note" style={{ margin: 0 }}>Sample data only – nothing is saved to Excel. Open the app link without ?demo to use the real Excel file.</p>
               ) : null}
               <div className="rows" style={{ fontSize: 14 }}>
                 {[
-                  ['File', info?.name || config.filePath.split('/').pop()],
-                  ['Path', info?.path || `${config.sitePath} › Shared Documents › ${config.filePath}`],
+                  ['File', info?.name || config.workbookName],
+                  ['Path', info?.path || `Family › Documents › ${config.folderPath}`],
                   ['Table', config.table],
                   ['Last sync', last ? `${last.toLocaleDateString('en-GB')} ${last.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` : '–'],
                   ['Rows', String(count)],

@@ -27,7 +27,7 @@ function SyncBox() {
   return (
     <button className="syncbox" onClick={() => sync()} title={sy.error || 'Sync now'}>
       <b><span className={'dot' + (sy.state === 'syncing' ? ' busy' : sy.state === 'error' ? ' err' : '')} />{label}</b>
-      <span>Family › Shared Documents</span>
+      <span>Family › Documents</span>
       <span>Last sync {when}</span>
       {pending > 0 && <span style={{ color: 'var(--warn)' }}>{pending} change(s) waiting</span>}
     </button>

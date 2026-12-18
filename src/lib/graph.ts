@@ -6,10 +6,13 @@ import type { Entry, Settings } from './types';
 import { dayName, fromSerial, parseDate, toSerial } from './dates';
 import { round2 } from './format';
 
-const SCOPES = ['User.Read', 'Sites.ReadWrite.All'];
+const SCOPES = config.scopes;
 const G = 'https://graph.microsoft.com/v1.0';
 
 let pca: IPublicClientApplication | null = null;
+
+/** e.g. https://dhruvppack.github.io/family-expense-app-bel/ */
+export const appUrl = () => location.origin + location.pathname.replace(/[^/]*$/, '');
 let account: AccountInfo | null = null;
 
 export async function initAuth(): Promise<AccountInfo | null> {
@@ -17,7 +20,7 @@ export async function initAuth(): Promise<AccountInfo | null> {
     auth: {
       clientId: config.clientId,
       authority: `https://login.microsoftonline.com/${config.tenantId}`,
-      redirectUri: window.location.origin + '/',
+      redirectUri: appUrl(),
     },
     cache: { cacheLocation: 'localStorage' },
   });
@@ -34,7 +37,7 @@ export async function signIn() {
 
 export async function signOut() {
   localStorage.removeItem('fea.graphIds');
-  await pca!.logoutRedirect({ account: account ?? undefined, postLogoutRedirectUri: window.location.origin + '/' });
+  await pca!.logoutRedirect({ account: account ?? undefined, postLogoutRedirectUri: appUrl() });
 }
 
 export const currentAccount = () => account;
@@ -75,8 +78,9 @@ async function g<T = any>(path: string, init: RequestInit = {}): Promise<T> {
 
 // ---------- workbook location ----------
 
-interface Ids { siteId: string; itemId: string; webUrl: string; name: string }
+interface Ids { itemId: string; webUrl: string; name: string }
 let ids: Ids | null = null;
+const filePath = () => `${config.folderPath}/${config.workbookName}`;
 
 async function wb(): Promise<string> {
   if (!ids) {
@@ -84,18 +88,16 @@ async function wb(): Promise<string> {
     if (cached) ids = JSON.parse(cached);
   }
   if (!ids) {
-    if (!config.spHost) throw new Error('SharePoint host is not configured (VITE_SP_HOST)');
-    const site = await g<{ id: string }>(`/sites/${config.spHost}:${config.sitePath}`);
-    const path = config.filePath.split('/').map(encodeURIComponent).join('/');
-    const item = await g<{ id: string; webUrl: string; name: string }>(`/sites/${site.id}/drive/root:/${path}`);
-    ids = { siteId: site.id, itemId: item.id, webUrl: item.webUrl, name: item.name };
+    const path = filePath().split('/').map(encodeURIComponent).join('/');
+    const item = await g<{ id: string; webUrl: string; name: string }>(`/drives/${config.driveId}/root:/${path}`);
+    ids = { itemId: item.id, webUrl: item.webUrl, name: item.name };
     localStorage.setItem('fea.graphIds', JSON.stringify(ids));
   }
-  return `/sites/${ids.siteId}/drive/items/${ids.itemId}/workbook`;
+  return `/drives/${config.driveId}/items/${ids.itemId}/workbook`;
 }
 
 export function fileInfo() {
-  return ids ? { webUrl: ids.webUrl, name: ids.name, path: `${config.sitePath} › Shared Documents › ${config.filePath}` } : null;
+  return ids ? { webUrl: ids.webUrl, name: ids.name, path: `Family › Documents › ${config.folderPath}` } : null;
 }
 
 // ---------- rows <-> entries ----------
