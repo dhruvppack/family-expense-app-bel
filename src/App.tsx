@@ -35,6 +35,7 @@ function SyncBox() {
 }
 
 function SignIn() {
+  const authError = useStore((s) => s.authError);
   return (
     <div style={{ minHeight: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
       <div className="card" style={{ width: '100%', maxWidth: 400, borderRadius: 20, padding: '40px 32px', alignItems: 'center', gap: 28, textAlign: 'center' }}>
@@ -51,6 +52,11 @@ function SignIn() {
           <Icon n="shield" size={18} style={{ color: 'var(--pri)' }} />
           Private to our family
         </span>
+        {authError && (
+          <div className="delta bad" role="alert" style={{ whiteSpace: 'normal', textAlign: 'left', fontSize: 13, lineHeight: 1.4, padding: '10px 12px', borderRadius: 12 }}>
+            Sign-in didn’t work: {authError}
+          </div>
+        )}
       </div>
     </div>
   );

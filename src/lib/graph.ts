@@ -1,6 +1,7 @@
 // Microsoft sign-in (MSAL, redirect flow – works in an installed Home Screen app)
 // and the Excel connector (Microsoft Graph workbook API). No server in between.
-import { createStandardPublicClientApplication, InteractionRequiredAuthError, type AccountInfo, type IPublicClientApplication } from '@azure/msal-browser';
+// MSAL v3 – same version as Family Expense App - India (v5 needs an extra redirect-bridge page)
+import { PublicClientApplication, InteractionRequiredAuthError, type AccountInfo } from '@azure/msal-browser';
 import { config } from '../config';
 import type { Entry, Settings } from './types';
 import { dayName, fromSerial, parseDate, toSerial } from './dates';
@@ -9,14 +10,14 @@ import { round2 } from './format';
 const SCOPES = config.scopes;
 const G = 'https://graph.microsoft.com/v1.0';
 
-let pca: IPublicClientApplication | null = null;
+let pca: PublicClientApplication | null = null;
 
 /** e.g. https://dhruvppack.github.io/family-expense-app-bel/ */
 export const appUrl = () => location.origin + location.pathname.replace(/[^/]*$/, '');
 let account: AccountInfo | null = null;
 
 export async function initAuth(): Promise<AccountInfo | null> {
-  const app = await createStandardPublicClientApplication({
+  const app = new PublicClientApplication({
     auth: {
       clientId: config.clientId,
       authority: `https://login.microsoftonline.com/${config.tenantId}`,
@@ -24,6 +25,7 @@ export async function initAuth(): Promise<AccountInfo | null> {
     },
     cache: { cacheLocation: 'localStorage' },
   });
+  await app.initialize();
   pca = app;
   const res = await app.handleRedirectPromise();
   account = res?.account ?? app.getAllAccounts()[0] ?? null;

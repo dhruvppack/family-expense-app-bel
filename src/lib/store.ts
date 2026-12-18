@@ -27,6 +27,7 @@ export interface State {
   sync: { state: 'idle' | 'syncing' | 'error'; last: number | null; error?: string };
   outbox: Op[];
   toast: Toast | null;
+  authError: string | null;
 }
 
 let state: State = {
@@ -37,6 +38,7 @@ let state: State = {
   sync: { state: 'idle', last: null },
   outbox: [],
   toast: null,
+  authError: null,
 };
 
 const subs = new Set<() => void>();
@@ -103,7 +105,9 @@ export async function boot() {
     emit({ status: 'ready', user });
     sync();
   } catch (e) {
-    emit({ status: 'signedOut', toast: { msg: 'Sign-in failed: ' + (e as Error).message, kind: 'error' } });
+    const err = e as { errorCode?: string; errorMessage?: string; message?: string };
+    localStorage.removeItem('fea.user');
+    emit({ status: 'signedOut', user: null, authError: [err.errorCode, err.errorMessage || err.message].filter(Boolean).join(' – ').slice(0, 400) });
   }
 }
 
@@ -113,7 +117,13 @@ export async function signIn() {
     emit({ status: 'ready', user: { name: 'Dhruv', email: 'demo mode' } });
     return;
   }
-  await (await G()).signIn();
+  emit({ authError: null });
+  try {
+    await (await G()).signIn();
+  } catch (e) {
+    const err = e as { errorCode?: string; errorMessage?: string; message?: string };
+    emit({ authError: [err.errorCode, err.errorMessage || err.message].filter(Boolean).join(' – ').slice(0, 400) });
+  }
 }
 
 export async function signOut() {
