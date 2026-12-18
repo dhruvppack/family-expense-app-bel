@@ -9,6 +9,7 @@ export const INCOME_CATS: { cat: string; via: string; tag: string }[] = [
   { cat: 'Parentia', via: 'Bank Acc', tag: 'Parentia' },
   { cat: 'Sodexo', via: 'Sodexo', tag: 'Meal cheques' },
   { cat: 'Monizze', via: 'Monizze', tag: 'Meal cheques' },
+  { cat: 'ECO Cheques', via: 'ECO Cheques', tag: 'ECO cheques' },
   { cat: 'Received', via: 'Cash', tag: 'Cash in' },
 ];
 
@@ -18,6 +19,7 @@ export function kind(e: Pick<Entry, 'category' | 'via'>): Kind {
   if (c === 'Salary Received' && v === 'Bank Acc') return 'salary';
   if (c === 'Parentia' && v === 'Bank Acc') return 'parentia';
   if ((c === 'Sodexo' && v === 'Sodexo') || (c === 'Monizze' && v === 'Monizze')) return 'meal';
+  if (c === 'ECO Cheques' && v === 'ECO Cheques') return 'eco';
   if (c === 'Received' && v === 'Cash') return 'cashin';
   return 'expense';
 }
@@ -39,7 +41,7 @@ export function costTag(e: Entry): 'Fixed' | 'Variable' | 'Received' {
 
 export function incomeTag(e: Entry): string {
   const k = kind(e);
-  return k === 'salary' ? 'Salary' : k === 'parentia' ? 'Parentia' : k === 'meal' ? 'Meal cheques' : k === 'cashin' ? 'Cash in' : '';
+  return k === 'salary' ? 'Salary' : k === 'parentia' ? 'Parentia' : k === 'meal' ? 'Meal cheques' : k === 'eco' ? 'ECO cheques' : k === 'cashin' ? 'Cash in' : '';
 }
 
 /** Date an income row "counts" on. Salary counts for the month after its date. */
@@ -63,6 +65,7 @@ export interface Summary {
   mealSodexo: number;
   mealMonizze: number;
   cashin: number;
+  eco: number;
   mealUsed: number;
   backTotal: number;
   received: number; // all Amount Received in range (income + money back)
@@ -82,7 +85,7 @@ export interface SumOpts {
 export function summarize(entries: Entry[], r: Range, o: SumOpts): Summary {
   const s: Summary = {
     spent: 0, fixed: 0, variable: 0, money: 0, salary: 0, parentia: 0, mealSodexo: 0, mealMonizze: 0,
-    cashin: 0, mealUsed: 0, backTotal: 0, received: 0,
+    cashin: 0, eco: 0, mealUsed: 0, backTotal: 0, received: 0,
     byVia: new Map(), byCat: new Map(), byPerson: new Map(), catFixed: new Map(), catVariable: new Map(), count: 0,
   };
   for (const e of entries) {
@@ -95,6 +98,7 @@ export function summarize(entries: Entry[], r: Range, o: SumOpts): Summary {
       if (k === 'salary') s.salary += a;
       else if (k === 'parentia') s.parentia += a;
       else if (k === 'cashin') s.cashin += a;
+      else if (k === 'eco') s.eco += a;
       else if (e.category === 'Sodexo') s.mealSodexo += a;
       else s.mealMonizze += a;
       continue;

@@ -149,7 +149,7 @@ export default function AddEntry() {
             </button>
           )}
         </div>
-        {rec && <span className="note" style={{ fontSize: 12 }}>Salary Received → Bank Acc (counts for next month) · Parentia → Bank Acc · Sodexo / Monizze → meal cheques · Received → Cash</span>}
+        {rec && <span className="note" style={{ fontSize: 12 }}>Salary Received → Bank Acc (counts for next month) · Parentia → Bank Acc · Sodexo / Monizze → meal cheques · ECO Cheques → ECO cheques · Received → Cash</span>}
         {all && !rec && (
           <div style={{ border: '1px solid var(--line)', borderRadius: 12, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div className="search"><Icon n="search" size={18} /><input autoFocus placeholder="Search categories" value={q} onChange={(e) => setQ(e.target.value)} /></div>

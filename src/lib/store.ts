@@ -290,7 +290,7 @@ export function deleteEntry(e: Entry) {
 }
 
 function kindIsExpense(e: Entry) {
-  return !['Salary Received', 'Parentia', 'Sodexo', 'Monizze', 'Received'].includes(e.category);
+  return !['Salary Received', 'Parentia', 'Sodexo', 'Monizze', 'ECO Cheques', 'Received'].includes(e.category);
 }
 
 function bumpRecent(cat: string) {

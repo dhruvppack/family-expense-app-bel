@@ -15,7 +15,7 @@ export interface Entry {
   pending?: boolean;
 }
 
-export type Kind = 'salary' | 'parentia' | 'meal' | 'cashin' | 'expense';
+export type Kind = 'salary' | 'parentia' | 'meal' | 'eco' | 'cashin' | 'expense';
 
 export interface Category {
   name: string;

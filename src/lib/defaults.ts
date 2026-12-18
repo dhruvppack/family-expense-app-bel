@@ -35,7 +35,7 @@ const EXPENSE_CATS = [
   'Kids Clothes', 'Clothes', 'Fuel', 'Car Maintenance', 'Public Transport', 'Home Maintenance', 'Gifts', 'Subscriptions',
   'Pharmacy', 'Others',
 ];
-const INCOME_CATS = ['Salary Received', 'Parentia', 'Sodexo', 'Monizze', 'Received'];
+const INCOME_CATS = ['Salary Received', 'Parentia', 'Sodexo', 'Monizze', 'ECO Cheques', 'Received'];
 
 export function colorFor(name: string, used: Set<string>): string {
   if (FIXED_CAT_COLORS[name]) return FIXED_CAT_COLORS[name];

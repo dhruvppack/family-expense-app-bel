@@ -17,6 +17,8 @@ describe('income rules', () => {
     expect(kind(e('2026-12-06', 'Monizze', 'Monizze', null, 140))).toBe('meal');
     expect(kind(e('2026-12-06', 'Eating Out', 'Sodexo', 40))).toBe('expense');
     expect(kind(e('2026-12-06', 'Received', 'Cash', null, 50))).toBe('cashin');
+    expect(kind(e('2026-07-01', 'ECO Cheques', 'ECO Cheques', null, 233.65))).toBe('eco');
+    expect(kind(e('2026-07-01', 'Others', 'ECO Cheques', 20))).toBe('expense');
   });
   it('fixed = Bank Acc, income is neither', () => {
     expect(costTag(e('2026-12-05', 'Home Loan Payment', 'Bank Acc', 1200))).toBe('Fixed');

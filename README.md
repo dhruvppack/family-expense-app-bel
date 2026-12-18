@@ -33,6 +33,7 @@ npm run build      # production build in dist/
 | Salary | Expense Category = Salary Received + Spent Via = Bank Acc → counts for the **next** month (switch in Settings) |
 | Parentia | Parentia + Bank Acc → income, own month |
 | Meal cheques | Sodexo + Sodexo, Monizze + Monizze → income, own month |
+| ECO cheques | ECO Cheques + ECO Cheques → income, own month |
 | Cash received | Received + Cash → income, own month |
 | Money back | Any other row with Amount Received → net spent = Amount Spent − Amount Received |
 
