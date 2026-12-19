@@ -2,16 +2,33 @@ import { useEffect, useMemo, useState } from 'react';
 import { useStore } from '../lib/store';
 import type { Entry, Range } from '../lib/types';
 import {
-  compareLabel, compareRange, costTag, daysElapsed, effRange, fullRange, sameDays, isCurrent, isIncome, net, pctChange, periodLabel, summarize,
+  INCOME_CATS, compareLabel, compareRange, costTag, daysElapsed, effRange, fullRange, sameDays, isCurrent, isIncome, net, pctChange, periodLabel, summarize,
   type Compare, type Period,
 } from '../lib/rules';
-import { addDays, addMonths, daysBetween, fmtDate, MONTHS, monthLabel, todayISO } from '../lib/dates';
+import { addDays, addMonths, clampDay, daysBetween, fmtDate, MONTHS, monthLabel, todayISO } from '../lib/dates';
+import { demoMode } from '../config';
+import { PersonChips, PickManyButton } from '../components/filters';
 import { eur, pct } from '../lib/format';
 import { Amount, Card, FilterSelect, CatIcon, CostTag, Delta, Icon, Seg, Select, go, useCatColor, usePersonColor, usePhone } from '../components/ui';
 import { PairBars, PersonSplit, Treemap, Waterfall, gaugeView } from '../components/charts';
 import { PeriodPicker, loadPeriod, switchMode, useMonths, useYears } from '../components/period';
 
 type Tone = 'good' | 'bad' | 'flat';
+type View = 'month' | 'year' | 'custom';
+
+interface DashSaved { view?: View; period?: Period; custom?: Range; cmp?: Compare; who?: string; cats?: string[]; vias?: string[] }
+const DASH_KEY = (demoMode ? 'demo.' : 'fea.') + 'dashFilters';
+function loadDash(): DashSaved {
+  try { return JSON.parse(localStorage.getItem(DASH_KEY) || '{}') || {}; } catch { return {}; }
+}
+function saveDash(d: DashSaved) {
+  try { localStorage.setItem(DASH_KEY, JSON.stringify(d)); } catch { /* not remembered */ }
+}
+/** same dates n years earlier (29 Feb → 28 Feb) */
+function shiftYearR(r: Range, n: number): Range {
+  const sh = (d: string) => clampDay(+d.slice(0, 4) + n, +d.slice(5, 7), +d.slice(8, 10));
+  return { start: sh(r.start), end: sh(r.end) };
+}
 const tone = (v: number, higherIsGood: boolean): Tone => (!isFinite(v) || Math.abs(v) < 0.5 ? 'flat' : (v > 0) === higherIsGood ? 'good' : 'bad');
 const arrow = (v: number) => (!isFinite(v) ? '' : v > 0 ? '▲ ' : v < 0 ? '▼ ' : '');
 
@@ -23,89 +40,124 @@ export default function Dashboard() {
   const catColor = useCatColor();
   const personColor = usePersonColor();
 
-  const [period, setPeriodRaw] = useState<Period>(() => loadPeriod('dash.period'));
-  const [cmp, setCmp] = useState<Compare>({ kind: 'lastYear' });
-  const setPeriod = (p: Period) => {
-    setPeriodRaw(p);
-    sessionStorage.setItem('dash.period', JSON.stringify(p));
-  };
+  // view, period, comparison and filters are remembered on this device
+  const [saved0] = useState(loadDash);
+  const [view, setView] = useState<View>(saved0.view || 'month');
+  const [period, setPeriod] = useState<Period>(() => (saved0.period && (saved0.period.mode === 'month' || saved0.period.mode === 'year') ? saved0.period : loadPeriod('dash.period')));
+  const [custom, setCustom] = useState<Range>(saved0.custom || { start: todayISO().slice(0, 7) + '-01', end: todayISO() });
+  const [cmp, setCmp] = useState<Compare>(saved0.cmp || { kind: 'lastYear' });
+  const [who, setWho] = useState(saved0.who || '');
+  const [cats, setCats] = useState<string[]>(saved0.cats || []);
+  const [vias, setVias] = useState<string[]>(saved0.vias || []);
+  useEffect(() => saveDash({ view, period, custom, cmp, who, cats, vias }), [view, period, custom, cmp, who, cats, vias]);
+
   const months = useMonths(entries);
   const years = useYears(entries);
   const today = todayISO();
-  const current = isCurrent(period, today);
+  const isC = view === 'custom';
+  const current = isC ? custom.end >= today : isCurrent(period, today);
   const opts = { salaryNextMonth: settings.salaryNextMonth };
+  const filtered = !!who || cats.length > 0 || vias.length > 0;
+  const pass = (e: Entry) => (!cats.length || cats.includes(e.category)) && (!vias.length || vias.includes(e.via));
+  // spending follows the filters; money in, left and saved stay family totals
+  const fEntries = useMemo(() => (cats.length || vias.length ? entries.filter((e) => isIncome(e) || pass(e)) : entries), [entries, cats, vias]);
+  const tableEntries = useMemo(() => entries.filter((e) => (!who || e.person === who) && ((!cats.length && !vias.length) || (!isIncome(e) && pass(e)))), [entries, who, cats, vias]);
 
-  const range = effRange(period, today);
-  const s = useMemo(() => summarize(entries, range, opts), [entries, range.start, range.end, opts.salaryNextMonth]);
-  const c = useMemo(() => compareRange(period, cmp, today), [period.key, period.mode, cmp.kind, cmp.key, today]);
-  const cs = useMemo(() => summarize(entries, c.range, opts), [entries, c.range.start, c.range.end, opts.salaryNextMonth]);
+  const customRange: Range = { start: custom.start <= custom.end ? custom.start : custom.end, end: (custom.start <= custom.end ? custom.end : custom.start) > today ? today : custom.start <= custom.end ? custom.end : custom.start };
+  const range = isC ? customRange : effRange(period, today);
+  const sumF = (r: Range) => summarize(fEntries, r, { ...opts, person: who || null });
+  const s = useMemo(() => sumF(range), [fEntries, who, range.start, range.end, opts.salaryNextMonth]);
+  const sAll = useMemo(() => (filtered ? summarize(entries, range, opts) : s), [entries, s, filtered, range.start, range.end, opts.salaryNextMonth]);
+  const c = useMemo(() => {
+    if (!isC) return compareRange(period, cmp, today);
+    const len = daysBetween(range.start, range.end);
+    if (cmp.kind === 'prevMonth') return { period: null, range: { start: addDays(range.start, -len), end: addDays(range.start, -1) } };
+    return { period: null, range: shiftYearR(range, -1) };
+  }, [isC, period.key, period.mode, cmp.kind, cmp.key, today, range.start, range.end]);
+  const cs = useMemo(() => sumF(c.range), [fEntries, who, c.range.start, c.range.end, opts.salaryNextMonth]);
+  const csAll = useMemo(() => (filtered ? summarize(entries, c.range, opts) : cs), [entries, cs, filtered, c.range.start, c.range.end, opts.salaryNextMonth]);
 
-  const days = daysElapsed(period, today);
+  const days = isC ? daysBetween(range.start, range.end) : daysElapsed(period, today);
   const cdays = daysBetween(c.range.start, c.range.end);
   const avg = days ? s.spent / days : 0;
   const cavg = cdays ? cs.spent / cdays : 0;
-  const left = s.money - s.spent;
-  const cleft = cs.money - cs.spent;
-  const vs = compareLabel(c.period);
-  const unit = period.mode;
-  const isM = unit === 'month';
+  const left = sAll.money - sAll.spent;
+  const cleft = csAll.money - csAll.spent;
+  const vs = c.period ? compareLabel(c.period) : `vs ${fmtDate(c.range.start)} – ${fmtDate(c.range.end)}`;
+  const unit = isC ? 'period' : period.mode;
+  const isM = !isC && unit === 'month';
   const monthName = isM ? MONTHS[+period.key.slice(5, 7) - 1] : '';
 
   const dSpent = pctChange(s.spent, cs.spent);
-  const dMoney = pctChange(s.money, cs.money);
+  const dMoney = pctChange(sAll.money, csAll.money);
   const dAvg = pctChange(avg, cavg);
   const dLeft = left - cleft;
 
   const salaryFrom = isM ? MONTHS[+addMonths(period.key, -1).slice(5, 7) - 1] : '';
   const moneyNote = settings.salaryNextMonth
-    ? isM ? `Salary received end of ${salaryFrom} ${eur(s.salary, { dec: false })} + other ${eur(s.money - s.salary, { dec: false })}` : `Salaries ${eur(s.salary, { dec: false })} + other ${eur(s.money - s.salary, { dec: false })}`
-    : `Salary ${eur(s.salary, { dec: false })} + other ${eur(s.money - s.salary, { dec: false })}`;
+    ? isM ? `Salary received end of ${salaryFrom} ${eur(sAll.salary, { dec: false })} + other ${eur(sAll.money - sAll.salary, { dec: false })}` : `Salaries ${eur(sAll.salary, { dec: false })} + other ${eur(sAll.money - sAll.salary, { dec: false })}`
+    : `Salary ${eur(sAll.salary, { dec: false })} + other ${eur(sAll.money - sAll.salary, { dec: false })}`;
   const overspent = left < 0;
-  const leftLabel = current ? (isM ? 'Left this month' : 'Left this year') : overspent ? 'Overspent' : isM ? 'Left at month end' : 'Left at year end';
+  const leftLabel = isC ? (overspent ? 'Overspent' : 'Left for the period') : current ? (isM ? 'Left this month' : 'Left this year') : overspent ? 'Overspent' : isM ? 'Left at month end' : 'Left at year end';
+  const spentLabel = isC ? 'Spent in the period' : current ? (isM ? 'Spent this month' : 'Spent this year') : `Spent in ${isM ? monthName : period.key}`;
 
   const kpis = [
-    { label: current ? (isM ? 'Spent this month' : 'Spent this year') : `Spent in ${isM ? monthName : period.key}`, v: eur(s.spent), d: `${arrow(dSpent)}${pct(Math.abs(dSpent))}`, t: tone(dSpent, false), note: vs, hl: true },
-    { label: isM ? 'Money for this month' : 'Money for the year', v: eur(s.money), d: `${arrow(dMoney)}${pct(Math.abs(dMoney))}`, t: tone(dMoney, true), note: vs, sub: moneyNote },
-    { label: leftLabel, v: eur(left), d: eur(dLeft, { sign: true, dec: false }), t: tone(dLeft, true), note: vs, sub: `Money for the ${unit} − spent`, red: overspent },
-    { label: 'Meal cheques received', v: eur(s.mealSodexo + s.mealMonizze), d: `Used ${eur(s.mealUsed, { dec: false })}`, t: 'flat' as Tone, note: '', sub: `Sodexo ${eur(s.mealSodexo, { dec: false })} · Monizze ${eur(s.mealMonizze, { dec: false })}` },
+    { label: spentLabel + (filtered ? ' · filtered' : ''), v: eur(s.spent), d: `${arrow(dSpent)}${pct(Math.abs(dSpent))}`, t: tone(dSpent, false), note: vs, hl: true },
+    { label: isC ? 'Money for the period' : isM ? 'Money for this month' : 'Money for the year', v: eur(sAll.money), d: `${arrow(dMoney)}${pct(Math.abs(dMoney))}`, t: tone(dMoney, true), note: vs, sub: moneyNote },
+    { label: leftLabel, v: eur(left), d: eur(dLeft, { sign: true, dec: false }), t: tone(dLeft, true), note: vs, sub: `Money for the ${unit} − all spending`, red: overspent },
+    { label: 'Meal cheques received', v: eur(sAll.mealSodexo + sAll.mealMonizze), d: `Used ${eur(s.mealUsed, { dec: false })}`, t: 'flat' as Tone, note: '', sub: `Sodexo ${eur(sAll.mealSodexo, { dec: false })} · Monizze ${eur(sAll.mealMonizze, { dec: false })}` },
     { label: 'Average per day', v: eur(avg), d: `${arrow(dAvg)}${pct(Math.abs(dAvg))}`, t: tone(dAvg, false), note: vs, sub: `${days} days` },
   ];
 
-  const g = gaugeView({ money: s.money, spent: s.spent, target: settings.savingsTarget });
+  const g = gaugeView({ money: sAll.money, spent: sAll.spent, target: settings.savingsTarget });
 
   // compared with last month / last year (or earlier years)
   const pair = useMemo(() => {
-    const mk = (p: Period, label: string, isCur?: boolean) => {
-      const r: Range = isCur ? range : current ? sameDays(p, today) : fullRange(p);
-      const x = summarize(entries, r, opts);
-      return { label, spent: x.spent, money: x.money, sub: eur(x.spent, { dec: false }), current: isCur };
+    const mk = (r: Range, label: string, isCur?: boolean) => {
+      const x = sumF(r);
+      const a = filtered ? summarize(entries, r, opts) : x;
+      return { label, spent: x.spent, money: a.money, sub: eur(x.spent, { dec: false }), current: isCur };
     };
+    const rangeOf = (p: Period) => (current ? sameDays(p, today) : fullRange(p));
+    if (isC) {
+      const y1 = shiftYearR(range, -1);
+      const y2 = shiftYearR(range, -2);
+      return [mk(y2, y2.start.slice(0, 4)), mk(y1, y1.start.slice(0, 4)), mk(range, range.start.slice(0, 4), true)];
+    }
     if (isM) {
       const prev = addMonths(period.key, -1);
       const ly = addMonths(period.key, -12);
-      return [
-        mk({ mode: 'month', key: ly }, monthLabel(ly).replace(/^(\w{3})\w*/, '$1')),
-        mk({ mode: 'month', key: prev }, monthLabel(prev).replace(/^(\w{3})\w*/, '$1')),
-        mk(period, monthLabel(period.key).replace(/^(\w{3})\w*/, '$1'), true),
-      ];
+      const sh = (k: string) => monthLabel(k).replace(/^(\w{3})\w*/, '$1');
+      return [mk(rangeOf({ mode: 'month', key: ly }), sh(ly)), mk(rangeOf({ mode: 'month', key: prev }), sh(prev)), mk(range, sh(period.key), true)];
     }
     const y = +period.key;
-    return [mk({ mode: 'year', key: String(y - 2) }, String(y - 2)), mk({ mode: 'year', key: String(y - 1) }, String(y - 1)), mk(period, period.key, true)];
-  }, [entries, period.key, period.mode, opts.salaryNextMonth, today]);
+    return [mk(rangeOf({ mode: 'year', key: String(y - 2) }), String(y - 2)), mk(rangeOf({ mode: 'year', key: String(y - 1) }), String(y - 1)), mk(range, period.key, true)];
+  }, [entries, fEntries, who, filtered, isC, range.start, range.end, period.key, period.mode, opts.salaryNextMonth, today]);
 
   const people = settings.people
     .map((p) => ({ name: p.name, v: s.byPerson.get(p.name) || 0, color: p.color }))
     .filter((p) => p.v !== 0)
     .sort((a, b) => b.v - a.v);
 
-  const cmpOptions: [string, string][] = isM
-    ? [['lastYear', 'Same period last year'], ['prevMonth', 'Previous month'], ['month', 'Choose a month…']]
-    : [['lastYear', 'Same period last year'], ['year', 'Choose a year…']];
+  const cmpOptions: [string, string][] = isC
+    ? [['lastYear', 'Same dates last year'], ['prevMonth', 'Period just before']]
+    : isM
+      ? [['lastYear', 'Same period last year'], ['prevMonth', 'Previous month'], ['month', 'Choose a month…']]
+      : [['lastYear', 'Same period last year'], ['year', 'Choose a year…']];
   useEffect(() => {
     // reset comparison kinds that don't exist in the other view
-    if ((cmp.kind === 'prevMonth' || cmp.kind === 'month') && !isM) setCmp({ kind: 'lastYear' });
-    if (cmp.kind === 'year' && isM) setCmp({ kind: 'lastYear' });
-  }, [isM]);
+    if (!cmpOptions.some(([k]) => k === cmp.kind)) setCmp({ kind: 'lastYear' });
+  }, [view, period.mode]);
+
+  const changeView = (v: View) => {
+    if (v === 'custom') {
+      if (view !== 'custom') setCustom({ start: range.start, end: range.end });
+    } else setPeriod(switchMode(period, v));
+    setView(v);
+  };
+  const anyFilter = filtered;
+  const clearFilters = () => { setWho(''); setCats([]); setVias([]); };
+  const catOptions = settings.categories.map((x) => x.name).filter((n) => !INCOME_CATS.some((i) => i.cat === n));
 
   const first = (user?.name || 'Dhruv').split(' ')[0];
 
@@ -115,15 +167,39 @@ export default function Dashboard() {
         <div>
           <p className="only-phone" style={{ margin: '0 0 2px' }}>Hi {first}</p>
           <h1>Dashboard</h1>
-          <p className="no-phone">{current ? `${periodLabel(period)} · to ${fmtDate(today)}` : periodLabel(period)}</p>
+          <p className="no-phone">{isC ? `${fmtDate(range.start)} – ${fmtDate(range.end)}` : current ? `${periodLabel(period)} · to ${fmtDate(today)}` : periodLabel(period)}</p>
         </div>
         <div className="ctrls">
-          <Seg label="View" value={period.mode} options={[['month', 'Month'], ['year', 'Year']]} onChange={(m) => setPeriod(switchMode(period, m))} />
-          <PeriodPicker period={period} setPeriod={setPeriod} months={months} years={years} />
+          <Seg label="View" value={view} options={[['month', 'Month'], ['year', 'Year'], ['custom', 'Custom']]} onChange={changeView} />
+          {isC ? (
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <input type="date" className="inp" aria-label="From" style={{ height: 40, width: 150 }} max={today} value={custom.start} onChange={(e) => e.target.value && setCustom({ ...custom, start: e.target.value })} />
+              <span className="muted">–</span>
+              <input type="date" className="inp" aria-label="To" style={{ height: 40, width: 150 }} max={today} value={custom.end} onChange={(e) => e.target.value && setCustom({ ...custom, end: e.target.value })} />
+            </div>
+          ) : (
+            <PeriodPicker period={period} setPeriod={setPeriod} months={months} years={years} />
+          )}
           <a href="#/add" className="btn pri no-phone"><Icon n="plus" />Add expense/income</a>
         </div>
       </header>
       <div className="scroll">
+        <Card style={{ gap: 10, padding: 14 }}>
+          <PersonChips people={settings.people} value={who} onChange={setWho} />
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }}>
+            <PickManyButton label="Categories" title="Categories" allText="All categories" value={cats} options={catOptions} color={catColor} onChange={setCats} />
+            <PickManyButton label="Payment methods" title="Payment methods" allText="All methods" value={vias} options={settings.vias} onChange={setVias} />
+          </div>
+          {anyFilter && (
+            <div className="chips" style={{ gap: 6 }}>
+              {cats.map((x) => <button key={x} type="button" className="chip sm on" onClick={() => setCats(cats.filter((y) => y !== x))}><span className="sw" style={{ background: catColor(x) }} />{x} ✕</button>)}
+              {vias.map((x) => <button key={x} type="button" className="chip sm on" onClick={() => setVias(vias.filter((y) => y !== x))}>{x} ✕</button>)}
+              <button type="button" className="chip sm" onClick={clearFilters}>Clear filters</button>
+            </div>
+          )}
+          {anyFilter && <span className="note" style={{ fontSize: 12 }}>Spent, average, categories, people and entries follow the filters. Money, Left and Saved stay family totals.</span>}
+        </Card>
+
         <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: -6 }}>
           <span className="muted" style={{ fontSize: 13 }}>Compare with</span>
           <Select label="Compare with" bold value={cmp.kind} options={cmpOptions} onChange={(k) => setCmp(k === 'month' ? { kind: 'month', key: addMonths(period.key, -1) } : k === 'year' ? { kind: 'year', key: String(+period.key - 1) } : { kind: k as Compare['kind'] })} style={{ height: 36, fontSize: 13 }} />
@@ -159,7 +235,7 @@ export default function Dashboard() {
         <div className="g g21">
           <Card>
             <div className="hd"><h2>Where the money went · by payment method</h2></div>
-            <Waterfall money={s.money} byVia={[...s.byVia]} unit={unit} />
+            <Waterfall money={sAll.money} byVia={[...sAll.byVia]} unit={unit} />
           </Card>
           <Card>
             <div className="hd"><h2>Saved vs spent</h2><Delta text={g.chip[0]} tone={g.chip[1] as Tone} /></div>
@@ -175,7 +251,7 @@ export default function Dashboard() {
           </Card>
           <div className="col">
             <Card>
-              <div className="hd"><h2>{isM ? 'Compared with last month and last year' : 'Compared with earlier years'}</h2></div>
+              <div className="hd"><h2>{isM ? 'Compared with last month and last year' : isC ? 'Same dates in earlier years' : 'Compared with earlier years'}</h2></div>
               <PairBars items={pair} unit={unit} />
             </Card>
             <Card>
@@ -185,7 +261,7 @@ export default function Dashboard() {
           </div>
         </div>
 
-        <EntriesTable entries={entries} period={period} range={range} phone={phone} catColor={catColor} personColor={personColor} />
+        <EntriesTable custom={isC} entries={tableEntries} period={isC ? { mode: 'year', key: range.start.slice(0, 4) } : period} range={range} phone={phone} catColor={catColor} personColor={personColor} />
       </div>
     </>
   );
@@ -195,16 +271,16 @@ export default function Dashboard() {
 
 const PAGE = 60;
 
-function EntriesTable({ entries, period, range, phone, catColor, personColor }: { entries: Entry[]; period: Period; range: Range; phone: boolean; catColor: (n: string) => string; personColor: (n: string) => string }) {
+function EntriesTable({ entries, period, range, phone, catColor, personColor, custom }: { entries: Entry[]; period: Period; range: Range; phone: boolean; catColor: (n: string) => string; personColor: (n: string) => string; custom?: boolean }) {
   const settings = useStore((s) => s.settings);
   const isM = period.mode === 'month';
   const current = isCurrent(period);
   const today = todayISO();
   const [f, setF] = useState({ date: 'all', cat: '', via: '', who: '', cost: '' });
   const [shown, setShown] = useState(PAGE);
-  useEffect(() => { setF((x) => ({ ...x, date: 'all' })); setShown(PAGE); }, [period.key, period.mode]);
+  useEffect(() => { setF((x) => ({ ...x, date: 'all' })); setShown(PAGE); }, [period.key, period.mode, range.start, range.end]);
 
-  const dateOpts: [string, string][] = isM
+  const dateOpts: [string, string][] = custom ? [['all', 'All of period']] : isM
     ? [['all', 'All of month'], ...(current ? ([['today', 'Today'], ['7', 'Last 7 days']] as [string, string][]) : [])]
     : [['all', 'All of year'], ['thisMonth', current ? 'This month' : 'December'], ['3m', 'Last 3 months']];
 

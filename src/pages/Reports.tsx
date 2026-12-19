@@ -5,8 +5,9 @@ import type { Entry, Range } from '../lib/types';
 import { FIXED_VIA, inRange, isIncome, net, pctChange, summarize, type Summary } from '../lib/rules';
 import { MON3, MONTHS, clampDay, daysBetween, daysInMonth, fmtDate, iso, monthRange, parts, todayISO, weekday } from '../lib/dates';
 import { eur, eurK, pct } from '../lib/format';
-import { Card, Delta, Icon, Seg, Select, Sheet, go, useCatColor, usePersonColor, usePhone } from '../components/ui';
+import { Card, Delta, Icon, Seg, Select, go, useCatColor, usePersonColor, usePhone } from '../components/ui';
 import { useYears } from '../components/period';
+import { PickMany } from '../components/filters';
 import { INCOME_CATS } from '../lib/rules';
 
 const INCOME_NAMES = INCOME_CATS.map((c) => c.cat);
@@ -716,39 +717,5 @@ function FilterBar({ year, today, per, setPer, yr, cats, setCats, vias, setVias,
         />
       )}
     </Card>
-  );
-}
-
-function PickMany({ title, options, value, color, onDone, onClose }: { title: string; options: string[]; value: string[]; color?: (n: string) => string; onDone: (v: string[]) => void; onClose: () => void }) {
-  const [sel, setSel] = useState<string[]>(value);
-  const [q, setQ] = useState('');
-  const shown = options.filter((o) => o.toLowerCase().includes(q.toLowerCase()));
-  const toggle = (o: string) => setSel(sel.includes(o) ? sel.filter((x) => x !== o) : [...sel, o]);
-  return (
-    <Sheet onClose={onClose}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <b style={{ fontSize: 17 }}>{title}</b>
-        <span className="muted" style={{ fontSize: 13 }}>{sel.length ? `${sel.length} selected` : 'All'}</span>
-      </div>
-      {options.length > 8 && <div className="search"><Icon n="search" size={18} /><input placeholder={`Search ${title.toLowerCase()}`} value={q} onChange={(e) => setQ(e.target.value)} /></div>}
-      <div style={{ display: 'flex', gap: 8 }}>
-        <button type="button" className="chip sm" onClick={() => setSel([])}>All (no filter)</button>
-        {q && <button type="button" className="chip sm" onClick={() => setSel([...new Set([...sel, ...shown])])}>Select these {shown.length}</button>}
-      </div>
-      <div style={{ overflow: 'auto', maxHeight: '45vh', display: 'flex', flexDirection: 'column' }}>
-        {shown.map((o) => (
-          <label key={o} className="row" style={{ minHeight: 44, padding: '8px 4px', cursor: 'pointer' }}>
-            <input type="checkbox" checked={sel.includes(o)} onChange={() => toggle(o)} style={{ width: 20, height: 20, accentColor: 'var(--pri)' }} />
-            {color && <span className="sw" style={{ background: color(o) }} />}
-            <span className="mid">{o}</span>
-          </label>
-        ))}
-        {!shown.length && <span className="note" style={{ padding: 8 }}>Nothing found.</span>}
-      </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 10 }}>
-        <button type="button" className="btn" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn pri" onClick={() => onDone(sel)}>Apply</button>
-      </div>
-    </Sheet>
   );
 }
