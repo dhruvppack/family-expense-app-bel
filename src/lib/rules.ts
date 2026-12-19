@@ -20,7 +20,8 @@ export function kind(e: Pick<Entry, 'category' | 'via'>): Kind {
   if (c === 'Parentia' && v === 'Bank Acc') return 'parentia';
   if ((c === 'Sodexo' && v === 'Sodexo') || (c === 'Monizze' && v === 'Monizze')) return 'meal';
   if (c === 'ECO Cheques' && v === 'ECO Cheques') return 'eco';
-  if (c === 'Received' && v === 'Cash') return 'cashin';
+  // money received by any method (cash, bank transfer, interest, a sale…)
+  if (c === 'Received') return 'cashin';
   return 'expense';
 }
 
@@ -41,7 +42,7 @@ export function costTag(e: Entry): 'Fixed' | 'Variable' | 'Received' {
 
 export function incomeTag(e: Entry): string {
   const k = kind(e);
-  return k === 'salary' ? 'Salary' : k === 'parentia' ? 'Parentia' : k === 'meal' ? 'Meal cheques' : k === 'eco' ? 'ECO cheques' : k === 'cashin' ? 'Cash in' : '';
+  return k === 'salary' ? 'Salary' : k === 'parentia' ? 'Parentia' : k === 'meal' ? 'Meal cheques' : k === 'eco' ? 'ECO cheques' : k === 'cashin' ? (e.via === 'Cash' ? 'Cash in' : 'Received') : '';
 }
 
 /** Date an income row "counts" on. Salary counts for the month after its date. */
