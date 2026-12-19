@@ -2,12 +2,33 @@ import { useMemo, useState } from 'react';
 import { useStore } from '../lib/store';
 import type { Entry, Range } from '../lib/types';
 import { FIXED_VIA, inRange, isIncome, net, pctChange, summarize, type Summary } from '../lib/rules';
-import { MON3, clampDay, daysBetween, daysInMonth, fmtDate, iso, monthRange, parts, todayISO, weekday } from '../lib/dates';
+import { MON3, MONTHS, clampDay, daysBetween, daysInMonth, fmtDate, iso, monthRange, parts, todayISO, weekday } from '../lib/dates';
 import { eur, eurK, pct } from '../lib/format';
-import { Card, Delta, Icon, Seg, Select, go, useCatColor, usePersonColor, usePhone } from '../components/ui';
+import { Card, Delta, Icon, Seg, Select, Sheet, go, useCatColor, usePersonColor, usePhone } from '../components/ui';
 import { useYears } from '../components/period';
+import { INCOME_CATS } from '../lib/rules';
+
+const INCOME_NAMES = INCOME_CATS.map((c) => c.cat);
 
 type Lens = 'inout' | 'yoy' | 'fv';
+type PeriodSel = { kind: 'year' } | { kind: 'month'; m: number } | { kind: 'quarter'; q: number } | { kind: 'custom'; from: string; to: string };
+
+/** the chosen period inside a year, never past today */
+function periodRange(y: number, p: PeriodSel, today: string): Range {
+  let start = iso(y, 1, 1);
+  let end = iso(y, 12, 31);
+  if (p.kind === 'month') { const r = monthRange(`${y}-${String(p.m).padStart(2, '0')}`); start = r.start; end = r.end; }
+  if (p.kind === 'quarter') { start = iso(y, p.q * 3 - 2, 1); end = monthRange(`${y}-${String(p.q * 3).padStart(2, '0')}`).end; }
+  if (p.kind === 'custom') { start = p.from < p.to ? p.from : p.to; end = p.from < p.to ? p.to : p.from; }
+  if (end > today) end = today;
+  if (start > end) start = end;
+  return { start, end };
+}
+/** same dates n years earlier (29 Feb → 28 Feb) */
+function shiftYear(r: Range, n: number): Range {
+  const sh = (d: string) => { const [y, m, dd] = parts(d); return clampDay(y + n, m, dd); };
+  return { start: sh(r.start), end: sh(r.end) };
+}
 const HOLIDAY = 'Holiday Trip';
 const MONEY = '#7CC7A0';
 
@@ -32,56 +53,81 @@ export default function Reports() {
   const [year, setYear] = useState(today.slice(0, 4));
   const [who, setWho] = useState<string>('');
   const [lens, setLens] = useState<Lens>('inout');
-  const [selMonth, setSelMonth] = useState<number>(() => (year === today.slice(0, 4) ? +today.slice(5, 7) : 12));
+  const [selMonthRaw, setSelMonth] = useState<number>(() => +today.slice(5, 7));
   const [selCat, setSelCat] = useState<string | null>(null);
   const [heatSort, setHeatSort] = useState<'big' | 'change'>('big');
   const [heatAll, setHeatAll] = useState(false);
 
-  const running = year === today.slice(0, 4);
-  const lastMonth = running ? +today.slice(5, 7) : 12;
+  const [per, setPer] = useState<PeriodSel>({ kind: 'year' });
+  const [cats, setCats] = useState<string[]>([]);
+  const [vias, setVias] = useState<string[]>([]);
+
   const person = who || null;
+  // chosen period inside the chosen year (never past today) and the same days one year earlier
+  const yr = useMemo(() => periodRange(+year, per, today), [year, per, today]);
+  const lyr = useMemo(() => shiftYear(yr, -1), [yr]);
+  const mRange = (m: number): Range | null => {
+    const r = monthRange(`${year}-${String(m).padStart(2, '0')}`);
+    const start = r.start > yr.start ? r.start : yr.start;
+    const end = r.end < yr.end ? r.end : yr.end;
+    return start <= end ? { start, end } : null;
+  };
+  const active = MON3.map((_, i) => !!mRange(i + 1));
+  const firstM = active.indexOf(true) + 1;
+  const lastM = active.lastIndexOf(true) + 1;
+  const filtered = cats.length > 0 || vias.length > 0;
   const opts = { salaryNextMonth: settings.salaryNextMonth };
   const effLens: Lens = person && lens === 'inout' ? 'yoy' : lens;
 
   const d = useMemo(() => {
     const y = +year;
-    const yr: Range = { start: iso(y, 1, 1), end: running ? today : iso(y, 12, 31) };
-    const [, tm, td] = parts(today);
-    const lyr: Range = { start: iso(y - 1, 1, 1), end: running ? clampDay(y - 1, tm, td) : iso(y - 1, 12, 31) };
-    const rel = entries.filter((e) => e.date >= iso(y - 1, 1, 1) || isIncome(e));
+    const pass = (e: Entry) => isIncome(e) || ((!cats.length || cats.includes(e.category)) && (!vias.length || vias.includes(e.via)));
+    const all = entries.filter((e) => e.date >= iso(y - 2, 12, 1));
+    const rel = filtered ? all.filter(pass) : all;
     const S = summarize(rel, yr, { ...opts, person });
     const L = summarize(rel, lyr, { ...opts, person });
-    const fam = person ? summarize(rel, yr, opts) : S;
-    const famL = person ? summarize(rel, lyr, opts) : L;
+    // F = family spending with the same category / payment filters; A = everything (money in and saved)
+    const F = person ? summarize(rel, yr, opts) : S;
+    const FL = person ? summarize(rel, lyr, opts) : L;
+    const A = filtered || person ? summarize(all, yr, opts) : S;
+    const AL = filtered || person ? summarize(all, lyr, opts) : L;
+    const empty = summarize([], yr, opts);
     const months: Summary[] = [];
     const lmonths: Summary[] = [];
     const fmonths: Summary[] = [];
+    const ffmonths: Summary[] = [];
     for (let m = 1; m <= 12; m++) {
-      const r = monthRange(`${year}-${String(m).padStart(2, '0')}`);
-      const rr = m === lastMonth && running ? { start: r.start, end: today } : r;
-      months.push(m > lastMonth ? summarize([], r, opts) : summarize(rel, rr, { ...opts, person }));
-      fmonths.push(m > lastMonth ? summarize([], r, opts) : person ? summarize(rel, rr, opts) : months[m - 1]);
-      lmonths.push(summarize(rel, monthRange(`${y - 1}-${String(m).padStart(2, '0')}`), { ...opts, person }));
+      const r = mRange(m);
+      ffmonths.push(r ? summarize(rel, r, opts) : empty);
+      months.push(r ? summarize(rel, r, { ...opts, person }) : empty);
+      fmonths.push(r ? summarize(all, r, opts) : empty);
+      lmonths.push(r ? summarize(rel, shiftYear(r, -1), { ...opts, person }) : empty);
     }
-    // months elapsed (current month counts as a fraction)
-    const monthsEl = running ? lastMonth - 1 + +today.slice(8, 10) / daysInMonth(y, lastMonth) : 12;
+    // length of the period in months (a part-month counts as a fraction)
+    const monthsEl = Math.max(0.03, daysBetween(yr.start, yr.end) / (365.25 / 12));
     const yearEntries = rel.filter((e) => !isIncome(e) && inRange(e.date, yr) && (!person || e.person === person));
-    return { S, L, fam, famL, months, lmonths, fmonths, monthsEl, yr, lyr, yearEntries };
-  }, [entries, year, person, opts.salaryNextMonth, today]);
+    return { S, L, F, FL, fam: A, famL: AL, months, lmonths, fmonths, ffmonths, monthsEl, yearEntries };
+  }, [entries, year, person, opts.salaryNextMonth, yr.start, yr.end, cats, vias]);
 
-  const { S, L, fam, famL, months, lmonths, fmonths, monthsEl, yr, yearEntries } = d;
+  const { S, L, F, FL, fam, famL, months, lmonths, fmonths, ffmonths: fmonthsF, monthsEl, yearEntries } = d;
+  const exportSet = filtered ? entries.filter((e) => (!cats.length || cats.includes(e.category)) && (!vias.length || vias.includes(e.via))) : entries;
+  const selMonth = Math.min(Math.max(selMonthRaw, firstM), lastM);
   const saved = fam.money - fam.spent;
   const savedPct = fam.money ? (saved / fam.money) * 100 : 0;
   const avgMonth = monthsEl ? S.spent / monthsEl : 0;
   const catAvg = (cat: string) => (S.byCat.get(cat) || 0) / Math.max(1, monthsEl);
-  // the running month is only partly over: compare it with the same share of a usual month
-  const monthShare = (m: number) => (running && m === lastMonth ? +today.slice(8, 10) / daysInMonth(+year, lastMonth) : 1);
+  // a month only partly in the period is compared with the same share of a usual month
+  const monthShare = (m: number) => {
+    const r = mRange(m);
+    return r ? daysBetween(r.start, r.end) / daysInMonth(+year, m) : 0;
+  };
 
   // ---------- insights ----------
   const insights = useMemo(() => {
     const out: { t: string; b: string }[] = [];
     let mi = 0;
-    months.forEach((m, i) => { if (i < lastMonth && m.spent > months[mi].spent) mi = i; });
+    mi = firstM - 1;
+    months.forEach((m, i) => { if (active[i] && m.spent > months[mi].spent) mi = i; });
     const mm = months[mi];
     let behind = '', ex = -Infinity;
     mm.byCat.forEach((v, c) => { const x = v - catAvg(c); if (x > ex) { ex = x; behind = c; } });
@@ -95,10 +141,10 @@ export default function Reports() {
     out.push({ t: 'Biggest changes vs last year', b: changes.length ? `${up && up.d > 0 ? `${up.c} grew most (${eur(up.d, { sign: true, dec: false })}${isFinite(up.p) ? `, ${pct(up.p, true)}` : ''})` : 'No category grew'}; ${down && down.d < 0 ? `${down.c} fell most (${eur(down.d, { dec: false })}${isFinite(down.p) ? `, ${pct(down.p)}` : ''})` : 'none fell'}.` : 'Not enough data from last year to compare.' });
     const tgt = settings.savingsTarget;
     out.push({ t: 'Savings rate', b: fam.money ? `${pct(savedPct)} of money in was saved – ${savedPct >= tgt ? `above the ${tgt}% target` : `${Math.round(tgt - savedPct)} pts below the ${tgt}% target`}.` : 'No money in recorded yet.' });
-    if (person) out.push({ t: `${person}'s share`, b: `${person} spent ${eur(S.spent, { dec: false })}, ${pct(fam.spent ? (S.spent / fam.spent) * 100 : 0)} of family spending (${pct(famL.spent ? (L.spent / famL.spent) * 100 : 0)} last year).` });
+    if (person) out.push({ t: `${person}'s share`, b: `${person} spent ${eur(S.spent, { dec: false })}, ${pct(F.spent ? (S.spent / F.spent) * 100 : 0)} of family spending (${pct(FL.spent ? (L.spent / FL.spent) * 100 : 0)} last year).` });
     else out.push({ t: 'Fixed costs', b: fam.money ? `Fixed costs (Bank Acc) take ${pct((S.fixed / fam.money) * 100)} of money in – ${eur(S.fixed / Math.max(1, monthsEl), { dec: false })} a month.` : `Fixed costs ${eur(S.fixed, { dec: false })}.` });
     return out;
-  }, [d, settings.savingsTarget]);
+  }, [d, settings.savingsTarget, firstM]);
 
   // ---------- month chart ----------
   const chartMax = Math.max(1, ...months.map((m, i) => (effLens === 'inout' ? Math.max(m.spent, fmonths[i].money) : effLens === 'yoy' ? Math.max(m.spent, lmonths[i].spent) : m.spent)));
@@ -138,10 +184,10 @@ export default function Reports() {
 
   // ---------- people ----------
   const peopleRows = useMemo(() => settings.people.map((p) => {
-    const s = summarize(entries, yr, { ...opts, person: p.name });
+    const s = summarize(filtered ? entries.filter((e) => isIncome(e) || ((!cats.length || cats.includes(e.category)) && (!vias.length || vias.includes(e.via)))) : entries, yr, { ...opts, person: p.name });
     const top = [...s.byCat].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([c]) => c);
     return { name: p.name, color: p.color, total: s.spent, fixed: s.fixed, variable: s.variable, top };
-  }).filter((p) => p.total !== 0), [entries, yr.start, yr.end, settings.people, opts.salaryNextMonth]);
+  }).filter((p) => p.total !== 0), [entries, yr.start, yr.end, settings.people, opts.salaryNextMonth, cats, vias]);
 
   // ---------- meal cheques ----------
   const meal = useMemo(() => {
@@ -173,9 +219,9 @@ export default function Reports() {
   return (
     <>
       <header className="top">
-        <div><h1>Reports</h1><p>{running ? `${year} to ${fmtDate(today)} · compared with the same days last year` : `${year} · compared with ${+year - 1}`}</p></div>
+        <div><h1>Reports</h1><p>{fmtDate(yr.start)} – {fmtDate(yr.end)} · compared with {fmtDate(lyr.start)} – {fmtDate(lyr.end)}</p></div>
         <div className="ctrls">
-          <Select label="Year" bold value={year} options={yearOpts} onChange={(y) => { setYear(y); setSelMonth(y === today.slice(0, 4) ? +today.slice(5, 7) : 12); setSelCat(null); }} />
+          <Select label="Year" bold value={year} options={yearOpts} onChange={(y) => { setYear(y); setSelMonth(y === today.slice(0, 4) ? +today.slice(5, 7) : 12); setSelCat(null); if (per.kind === 'custom') setPer({ kind: 'year' }); }} />
         </div>
       </header>
       <div className="scroll" id="report">
@@ -188,12 +234,20 @@ export default function Reports() {
           ))}
         </div>
 
+        <FilterBar
+          year={year} today={today} per={per} setPer={setPer} yr={yr}
+          cats={cats} setCats={setCats} vias={vias} setVias={setVias}
+          catOptions={settings.categories.map((c) => c.name).filter((c) => !INCOME_NAMES.includes(c))}
+          viaOptions={settings.vias} catColor={catColor}
+        />
+        {filtered && <span className="note" style={{ fontSize: 12, marginTop: -8 }}>Spending figures follow the filters. Money in and Saved stay family totals for the period.</span>}
+
         {/* top cards */}
         <div className="g g4 keep2">
           <div className="card kpi hl">
             <span className="lab" style={{ color: 'var(--pri)' }}>Spent{person ? ` · ${person}` : ''}</span>
             <span className="v num">{eur(S.spent, { dec: false })}</span>
-            <span style={{ fontSize: 12, display: 'flex', gap: 6, flexWrap: 'wrap' }}><Delta text={pct(pctChange(S.spent, L.spent), true)} tone={pctChange(S.spent, L.spent) > 0 ? 'bad' : 'good'} /><span className="muted">vs {+year - 1}{running ? ' same days' : ''}</span></span>
+            <span style={{ fontSize: 12, display: 'flex', gap: 6, flexWrap: 'wrap' }}><Delta text={pct(pctChange(S.spent, L.spent), true)} tone={pctChange(S.spent, L.spent) > 0 ? 'bad' : 'good'} /><span className="muted">vs same period {+year - 1}</span></span>
           </div>
           <div className="card kpi">
             <span className="lab">Money in</span>
@@ -243,7 +297,7 @@ export default function Reports() {
               {effLens === 'fv' && <><span><span className="sw" style={{ background: '#3F6FA8' }} />Fixed</span><span><span className="sw" style={{ background: '#E08A1E' }} />Variable</span></>}
             </div>
             <MonthChart
-              lens={effLens} max={chartMax} sel={selMonth} lastMonth={lastMonth} onSel={setSelMonth} phone={phone}
+              lens={effLens} max={chartMax} sel={selMonth} active={active} onSel={setSelMonth} phone={phone}
               data={months.map((m, i) => ({ spent: m.spent, money: fmonths[i].money, last: lmonths[i].spent, fixed: m.fixed, variable: m.variable }))}
             />
           </Card>
@@ -251,14 +305,14 @@ export default function Reports() {
             <div className="hd">
               <h2>{MON3[selMonth - 1]} {year}</h2>
               <div style={{ display: 'flex', gap: 6 }}>
-                <button className="ibtn" aria-label="Previous month" disabled={selMonth <= 1} onClick={() => setSelMonth(selMonth - 1)}><Icon n="left" /></button>
-                <button className="ibtn" aria-label="Next month" disabled={selMonth >= lastMonth} onClick={() => setSelMonth(selMonth + 1)}><Icon n="right" /></button>
+                <button className="ibtn" aria-label="Previous month" disabled={selMonth <= firstM} onClick={() => setSelMonth(selMonth - 1)}><Icon n="left" /></button>
+                <button className="ibtn" aria-label="Next month" disabled={selMonth >= lastM} onClick={() => setSelMonth(selMonth + 1)}><Icon n="right" /></button>
               </div>
             </div>
             <div className="g g3" style={{ gap: 8, gridTemplateColumns: 'repeat(3,minmax(0,1fr))' }}>
               {(person
-                ? [['Spent', eur(sm.spent, { dec: false }), ''], ['Share of family', pct(smFam.spent ? (sm.spent / smFam.spent) * 100 : 0), ''], ['vs average', eur(sm.spent - avgMonth, { sign: true, dec: false }), sm.spent > avgMonth ? 'var(--bad)' : 'var(--rec)']]
-                : [['Spent', eur(sm.spent, { dec: false }), ''], ['Money in', eur(smFam.money, { dec: false }), 'var(--rec)'], ['Saved', eur(smFam.money - sm.spent, { dec: false }), smFam.money - sm.spent < 0 ? 'var(--bad)' : '']]
+                ? [['Spent', eur(sm.spent, { dec: false }), ''], ['Share of family', pct(fmonthsF[selMonth - 1].spent ? (sm.spent / fmonthsF[selMonth - 1].spent) * 100 : 0), ''], ['vs average', eur(sm.spent - avgMonth, { sign: true, dec: false }), sm.spent > avgMonth ? 'var(--bad)' : 'var(--rec)']]
+                : [['Spent', eur(sm.spent, { dec: false }), ''], ['Money in', eur(smFam.money, { dec: false }), 'var(--rec)'], ['Saved', eur(smFam.money - smFam.spent, { dec: false }), smFam.money - smFam.spent < 0 ? 'var(--bad)' : '']]
               ).map(([k, v, c]) => (
                 <div key={k} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><span className="lab" style={{ fontSize: 11 }}>{k}</span><b className="num" style={{ fontSize: 17, color: c || undefined }}>{v}</b></div>
               ))}
@@ -306,10 +360,10 @@ export default function Reports() {
                         </td>
                         {months.map((m, i) => {
                           const v = m.byCat.get(r.c) || 0;
-                          const [bg, fg] = i >= lastMonth ? ['transparent', 'var(--muted)'] : heat(avg ? v / (avg * monthShare(i + 1)) : 0, Math.abs(v));
+                          const [bg, fg] = !active[i] ? ['transparent', 'var(--muted)'] : heat(avg ? v / (avg * monthShare(i + 1)) : 0, Math.abs(v));
                           return (
                             <td key={i} title={`${r.c} · ${MON3[i]}: ${eur(v)}`} style={{ background: bg, color: fg, height: 30, borderRadius: 5, textAlign: 'center', fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>
-                              {phone || i >= lastMonth ? '' : Math.abs(v) < 0.5 ? '–' : v >= 1000 ? `${(v / 1000).toFixed(1).replace('.', ',')}k` : Math.round(v)}
+                              {phone || !active[i] ? '' : Math.abs(v) < 0.5 ? '–' : v >= 1000 ? `${(v / 1000).toFixed(1).replace('.', ',')}k` : Math.round(v)}
                             </td>
                           );
                         })}
@@ -331,7 +385,7 @@ export default function Reports() {
             </div>
             {heatRows.length > 10 && <button className="btn" onClick={() => setHeatAll(!heatAll)}>{heatAll ? 'Show top 10' : `Show all ${heatRows.length} categories`}</button>}
           </Card>
-          {cat ? <CategoryDetail cat={cat} year={year} S={S} L={L} months={months} lmonths={lmonths} lastMonth={lastMonth} monthsEl={monthsEl} yr={yr} entries={entries} color={catColor(cat)} personColor={personColor} /> : <Card><div className="empty">No categories yet.</div></Card>}
+          {cat ? <CategoryDetail cat={cat} year={year} S={S} L={L} months={months} lmonths={lmonths} active={active} monthsEl={monthsEl} yr={yr} entries={exportSet} color={catColor(cat)} personColor={personColor} /> : <Card><div className="empty">No categories yet.</div></Card>}
         </div>
 
         {/* habits / people / meal cheques */}
@@ -402,10 +456,10 @@ export default function Reports() {
               <svg viewBox="0 0 240 120" width="100%" height="120" preserveAspectRatio="none" style={{ position: 'absolute', inset: 0 }} aria-hidden="true">
                 {meal.used.map((u, i) => {
                   const h = (u / mealMax) * 110;
-                  return <rect key={i} x={i * 20 + 3} y={120 - h} width={14} height={h} rx={2} fill={u > meal.rec[i] + 0.5 ? '#E08A1E' : '#8FCFC3'} opacity={i >= lastMonth ? 0 : 1} />;
+                  return <rect key={i} x={i * 20 + 3} y={120 - h} width={14} height={h} rx={2} fill={u > meal.rec[i] + 0.5 ? '#E08A1E' : '#8FCFC3'} opacity={active[i] ? 1 : 0} />;
                 })}
                 <polyline fill="none" stroke="var(--rec)" strokeWidth="1.5" strokeDasharray="4 3" vectorEffect="non-scaling-stroke"
-                  points={meal.rec.slice(0, lastMonth).map((r, i) => `${i * 20 + 10},${120 - (r / mealMax) * 110}`).join(' ')} />
+                  points={meal.rec.map((r, i) => (active[i] ? `${i * 20 + 10},${120 - (r / mealMax) * 110}` : '')).filter(Boolean).join(' ')} />
               </svg>
             </div>
             <div style={{ display: 'flex' }}>{MON3.map((m) => <span key={m} style={{ flex: 1, textAlign: 'center', fontSize: 10, color: 'var(--muted)' }}>{m[0]}</span>)}</div>
@@ -437,20 +491,20 @@ export default function Reports() {
         </div>
 
         <Card className="noprint">
-          <div className="hd"><h2>Export this report</h2><span className="muted" style={{ fontSize: 13 }}>{year}{person ? ` · ${person}` : ' · everyone'}</span></div>
+          <div className="hd"><h2>Export this report</h2><span className="muted" style={{ fontSize: 13 }}>{fmtDate(yr.start)} – {fmtDate(yr.end)}{person ? ` · ${person}` : ' · everyone'}{filtered ? ' · filtered' : ''}</span></div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button className="btn" onClick={() => exportRows(entries, yr, person, 'xlsx', year)}><Icon n="down" size={18} />Excel (.xlsx)</button>
-            <button className="btn" onClick={() => exportRows(entries, yr, person, 'csv', year)}><Icon n="down" size={18} />CSV</button>
+            <button className="btn" onClick={() => exportRows(exportSet, yr, person, 'xlsx', year)}><Icon n="down" size={18} />Excel (.xlsx)</button>
+            <button className="btn" onClick={() => exportRows(exportSet, yr, person, 'csv', year)}><Icon n="down" size={18} />CSV</button>
             <button className="btn" onClick={() => window.print()}><Icon n="down" size={18} />PDF summary</button>
           </div>
-          <span className="note" style={{ fontSize: 12 }}>Excel and CSV use the same 8 columns as the main sheet, filtered to the year and person shown. PDF: choose “Save as PDF” in the print window.</span>
+          <span className="note" style={{ fontSize: 12 }}>Excel and CSV use the same 8 columns as the main sheet, with the rows for the period, person, categories and payment methods shown. PDF: choose “Save as PDF” in the print window.</span>
         </Card>
       </div>
     </>
   );
 }
 
-function MonthChart({ lens, data, max, sel, lastMonth, onSel, phone }: { lens: Lens; data: { spent: number; money: number; last: number; fixed: number; variable: number }[]; max: number; sel: number; lastMonth: number; onSel: (m: number) => void; phone: boolean }) {
+function MonthChart({ lens, data, max, sel, active, onSel, phone }: { lens: Lens; data: { spent: number; money: number; last: number; fixed: number; variable: number }[]; max: number; sel: number; active: boolean[]; onSel: (m: number) => void; phone: boolean }) {
   const H = 200;
   const W = 12 * 40;
   const y = (v: number) => H - (Math.max(0, v) / max) * (H - 16);
@@ -460,7 +514,7 @@ function MonthChart({ lens, data, max, sel, lastMonth, onSel, phone }: { lens: L
         {[0.25, 0.5, 0.75, 1].map((t) => <line key={t} x1="0" x2={W} y1={y(max * t)} y2={y(max * t)} stroke="var(--line)" strokeWidth="1" />)}
         {data.map((d, i) => {
           const x = i * 40;
-          const future = i >= lastMonth;
+          const future = !active[i];
           const on = sel === i + 1;
           return (
             <g key={i} onClick={() => !future && onSel(i + 1)} style={{ cursor: future ? 'default' : 'pointer' }} opacity={future ? 0.25 : 1}>
@@ -488,7 +542,7 @@ function MonthChart({ lens, data, max, sel, lastMonth, onSel, phone }: { lens: L
   );
 }
 
-function CategoryDetail({ cat, year, S, L, months, lmonths, lastMonth, monthsEl, yr, entries, color, personColor }: { cat: string; year: string; S: Summary; L: Summary; months: Summary[]; lmonths: Summary[]; lastMonth: number; monthsEl: number; yr: Range; entries: Entry[]; color: string; personColor: (n: string) => string }) {
+function CategoryDetail({ cat, year, S, L, months, lmonths, active, monthsEl, yr, entries, color, personColor }: { cat: string; year: string; S: Summary; L: Summary; months: Summary[]; lmonths: Summary[]; active: boolean[]; monthsEl: number; yr: Range; entries: Entry[]; color: string; personColor: (n: string) => string }) {
   const total = S.byCat.get(cat) || 0;
   const last = L.byCat.get(cat) || 0;
   const ch = pctChange(total, last);
@@ -512,7 +566,7 @@ function CategoryDetail({ cat, year, S, L, months, lmonths, lastMonth, monthsEl,
         <div style={{ display: 'flex', alignItems: 'flex-end', gap: 3, height: 90 }}>
           {per.map((v, i) => (
             <div key={i} style={{ flex: 1, display: 'flex', gap: 1, alignItems: 'flex-end', height: '100%' }} title={`${MON3[i]}: ${eur(v)} · last year ${eur(lper[i])}`}>
-              <div style={{ flex: 1, height: `${(Math.max(0, v) / mx) * 100}%`, background: i < lastMonth ? color : 'transparent', borderRadius: '2px 2px 0 0' }} />
+              <div style={{ flex: 1, height: `${(Math.max(0, v) / mx) * 100}%`, background: active[i] ? color : 'transparent', borderRadius: '2px 2px 0 0' }} />
               <div style={{ flex: 1, height: `${(Math.max(0, lper[i]) / mx) * 100}%`, background: 'var(--line2)', borderRadius: '2px 2px 0 0' }} />
             </div>
           ))}
@@ -529,7 +583,7 @@ function CategoryDetail({ cat, year, S, L, months, lmonths, lastMonth, monthsEl,
           </div>
         ))}
       </div>
-      <span style={{ fontSize: 13 }}>{pct(S.spent ? (total / S.spent) * 100 : 0)} of all spending in {year}</span>
+      <span style={{ fontSize: 13 }}>{pct(S.spent ? (total / S.spent) * 100 : 0)} of spending in this period</span>
       <button className="link" style={{ alignSelf: 'flex-start' }} onClick={() => go(`/transactions?cat=${encodeURIComponent(cat)}&from=${yr.start}&to=${yr.end}`)}>See these entries in Transactions →</button>
     </Card>
   );
@@ -568,4 +622,108 @@ function download(blob: Blob, name: string) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+// ---------- filters: period, categories, payment methods ----------
+
+function FilterBar({ year, today, per, setPer, yr, cats, setCats, vias, setVias, catOptions, viaOptions, catColor }: {
+  year: string; today: string; per: PeriodSel; setPer: (p: PeriodSel) => void; yr: Range;
+  cats: string[]; setCats: (c: string[]) => void; vias: string[]; setVias: (v: string[]) => void;
+  catOptions: string[]; viaOptions: string[]; catColor: (n: string) => string;
+}) {
+  const [open, setOpen] = useState<'cats' | 'vias' | null>(null);
+  const y = +year;
+  const curKey = today.slice(0, 7);
+  const months = MON3.map((m, i) => [`m${i + 1}`, `${MONTHS[i]} ${year}`, `${year}-${String(i + 1).padStart(2, '0')}`] as const).filter((x) => x[2] <= curKey);
+  const quarters = [1, 2, 3, 4].filter((q) => iso(y, q * 3 - 2, 1) <= today).map((q) => [`q${q}`, `Q${q} ${year} (${MON3[q * 3 - 3]}–${MON3[q * 3 - 1]})`] as const);
+  const value = per.kind === 'year' ? 'year' : per.kind === 'month' ? `m${per.m}` : per.kind === 'quarter' ? `q${per.q}` : 'custom';
+  const onPeriod = (v: string) => {
+    if (v === 'year') setPer({ kind: 'year' });
+    else if (v[0] === 'm') setPer({ kind: 'month', m: +v.slice(1) });
+    else if (v[0] === 'q') setPer({ kind: 'quarter', q: +v.slice(1) });
+    else setPer({ kind: 'custom', from: yr.start, to: yr.end });
+  };
+  const yMin = `${year}-01-01`;
+  const yMax = `${year}-12-31` < today ? `${year}-12-31` : today;
+  const label = (sel: string[], all: string) => (sel.length === 0 ? all : sel.length === 1 ? sel[0] : `${sel[0]} +${sel.length - 1}`);
+  const any = per.kind !== 'year' || cats.length > 0 || vias.length > 0;
+  const F = { fontSize: 12, fontWeight: 600, color: 'var(--muted)' } as const;
+  return (
+    <Card style={{ gap: 10, padding: 14 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }}>
+        <label className="field"><span style={F}>Period</span>
+          <Select label="Period" value={value} onChange={onPeriod} options={[
+            ['year', `Whole year ${year}`],
+            ...quarters.map((q) => [q[0], q[1]] as [string, string]),
+            ...months.map((m) => [m[0], m[1]] as [string, string]),
+            ['custom', 'Custom range…'],
+          ]} />
+        </label>
+        <div className="field"><span style={F}>Categories</span>
+          <button type="button" className="sel" style={{ textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} onClick={() => setOpen('cats')}>{label(cats, 'All categories')}</button>
+        </div>
+        <div className="field"><span style={F}>Payment methods</span>
+          <button type="button" className="sel" style={{ textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} onClick={() => setOpen('vias')}>{label(vias, 'All methods')}</button>
+        </div>
+      </div>
+      {per.kind === 'custom' && (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <label className="field"><span style={F}>From</span><input type="date" className="inp" min={yMin} max={yMax} value={per.from} onChange={(e) => e.target.value && setPer({ ...per, from: e.target.value })} /></label>
+          <label className="field"><span style={F}>To</span><input type="date" className="inp" min={yMin} max={yMax} value={per.to} onChange={(e) => e.target.value && setPer({ ...per, to: e.target.value })} /></label>
+        </div>
+      )}
+      {any && (
+        <div className="chips" style={{ gap: 6 }}>
+          {per.kind !== 'year' && <button type="button" className="chip sm on" onClick={() => setPer({ kind: 'year' })}>{fmtDate(yr.start)} – {fmtDate(yr.end)} ✕</button>}
+          {cats.map((c) => <button key={c} type="button" className="chip sm on" onClick={() => setCats(cats.filter((x) => x !== c))}><span className="sw" style={{ background: catColor(c) }} />{c} ✕</button>)}
+          {vias.map((v) => <button key={v} type="button" className="chip sm on" onClick={() => setVias(vias.filter((x) => x !== v))}>{v} ✕</button>)}
+          <button type="button" className="chip sm" onClick={() => { setPer({ kind: 'year' }); setCats([]); setVias([]); }}>Clear filters</button>
+        </div>
+      )}
+      {open && (
+        <PickMany
+          title={open === 'cats' ? 'Categories' : 'Payment methods'}
+          options={open === 'cats' ? catOptions : viaOptions}
+          value={open === 'cats' ? cats : vias}
+          color={open === 'cats' ? catColor : undefined}
+          onDone={(v) => { (open === 'cats' ? setCats : setVias)(v); setOpen(null); }}
+          onClose={() => setOpen(null)}
+        />
+      )}
+    </Card>
+  );
+}
+
+function PickMany({ title, options, value, color, onDone, onClose }: { title: string; options: string[]; value: string[]; color?: (n: string) => string; onDone: (v: string[]) => void; onClose: () => void }) {
+  const [sel, setSel] = useState<string[]>(value);
+  const [q, setQ] = useState('');
+  const shown = options.filter((o) => o.toLowerCase().includes(q.toLowerCase()));
+  const toggle = (o: string) => setSel(sel.includes(o) ? sel.filter((x) => x !== o) : [...sel, o]);
+  return (
+    <Sheet onClose={onClose}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <b style={{ fontSize: 17 }}>{title}</b>
+        <span className="muted" style={{ fontSize: 13 }}>{sel.length ? `${sel.length} selected` : 'All'}</span>
+      </div>
+      {options.length > 8 && <div className="search"><Icon n="search" size={18} /><input placeholder={`Search ${title.toLowerCase()}`} value={q} onChange={(e) => setQ(e.target.value)} /></div>}
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button type="button" className="chip sm" onClick={() => setSel([])}>All (no filter)</button>
+        {q && <button type="button" className="chip sm" onClick={() => setSel([...new Set([...sel, ...shown])])}>Select these {shown.length}</button>}
+      </div>
+      <div style={{ overflow: 'auto', maxHeight: '45vh', display: 'flex', flexDirection: 'column' }}>
+        {shown.map((o) => (
+          <label key={o} className="row" style={{ minHeight: 44, padding: '8px 4px', cursor: 'pointer' }}>
+            <input type="checkbox" checked={sel.includes(o)} onChange={() => toggle(o)} style={{ width: 20, height: 20, accentColor: 'var(--pri)' }} />
+            {color && <span className="sw" style={{ background: color(o) }} />}
+            <span className="mid">{o}</span>
+          </label>
+        ))}
+        {!shown.length && <span className="note" style={{ padding: 8 }}>Nothing found.</span>}
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 10 }}>
+        <button type="button" className="btn" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn pri" onClick={() => onDone(sel)}>Apply</button>
+      </div>
+    </Sheet>
+  );
 }
