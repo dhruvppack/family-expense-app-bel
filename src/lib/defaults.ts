@@ -16,8 +16,19 @@ export const FIXED_CAT_COLORS: Record<string, string> = {
 
 export const PALETTE = ['#5B6CC2', '#2BA3A0', '#6E7F99', '#B5651D', '#7A9E2E', '#C0392B', '#1F78B4', '#8E6C8A', '#D4A017', '#16A085', '#7F8C8D', '#A0522D'];
 
-/** light swatches that need dark text */
-export const LIGHT_SWATCHES = new Set(['#D99A0B', '#D17BAA', '#D4A017']);
+/** true when a colour is light enough to need dark text on it */
+export function isLight(hex: string): boolean {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return false;
+  const n = parseInt(m[1], 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const L = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  // pick the text colour with the better contrast
+  return (L + 0.05) / 0.0526 > 1.05 / (L + 0.05);
+}
 
 export const INCOME_COLOR = '#1E7B34';
 

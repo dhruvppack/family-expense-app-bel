@@ -83,3 +83,13 @@ describe('formats', () => {
     expect(fromSerial(45658)).toBe('2025-01-01');
   });
 });
+
+import { isLight } from './defaults';
+describe('text on colours', () => {
+  it('dark text on light swatches', () => {
+    expect(isLight('#C6C639')).toBe(true);
+    expect(isLight('#D99A0B')).toBe(true);
+    expect(isLight('#3F6FA8')).toBe(false);
+    expect(isLight('#1E7B34')).toBe(false);
+  });
+});

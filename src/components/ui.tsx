@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Entry } from '../lib/types';
-import { LIGHT_SWATCHES } from '../lib/defaults';
+import { isLight } from '../lib/defaults';
 import { costTag, incomeTag, isIncome, net } from '../lib/rules';
 import { eur } from '../lib/format';
 import { useStore, closeToast } from '../lib/store';
@@ -109,7 +109,7 @@ export function usePersonColor() {
 export function CatIcon({ name, color }: { name: string; color: string }) {
   const initials = name.split(/[\s&]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
   return (
-    <span className={'cic' + (LIGHT_SWATCHES.has(color) ? ' dk' : '')} style={{ background: color }} aria-hidden="true">
+    <span className={'cic' + (isLight(color) ? ' dk' : '')} style={{ background: color }} aria-hidden="true">
       {initials}
     </span>
   );

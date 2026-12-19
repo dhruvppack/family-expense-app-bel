@@ -1,6 +1,6 @@
 // Lightweight SVG/CSS charts – no chart library, so the app stays small and fast.
 import { eur, eurK, pct } from '../lib/format';
-import { LIGHT_SWATCHES } from '../lib/defaults';
+import { isLight } from '../lib/defaults';
 import { usePhone } from './ui';
 
 const MONEY = '#7CC7A0';
@@ -108,7 +108,7 @@ function Block({ tiles, h }: { tiles: Tile[]; h: number }) {
   const restSum = rest.reduce((a, t) => a + t.v, 0) || 1;
   if (!top) return <div style={{ flex: 1 }} />;
   const topH = rest.length ? Math.max(0.42, Math.min(0.8, top.v / total)) : 1;
-  const tc = (c: string) => (LIGHT_SWATCHES.has(c) ? '#15202B' : '#fff');
+  const tc = (c: string) => (isLight(c) ? '#15202B' : '#fff');
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, height: h }}>
       <div title={`${top.name} · ${eur(top.v)}`} style={{ height: `${topH * 100}%`, background: top.color, color: tc(top.color), borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', overflow: 'hidden', minHeight: 0 }}>
