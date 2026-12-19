@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { demoMode } from '../config';
 import { useStore } from '../lib/store';
 import type { Entry, Range } from '../lib/types';
 import { FIXED_VIA, inRange, isIncome, net, pctChange, summarize, type Summary } from '../lib/rules';
@@ -24,6 +25,25 @@ function periodRange(y: number, p: PeriodSel, today: string): Range {
   if (start > end) start = end;
   return { start, end };
 }
+interface SavedFilters {
+  year?: string; who?: string; lens?: Lens; selMonth?: number; selCat?: string | null;
+  heatSort?: 'big' | 'change'; per?: PeriodSel; cats?: string[]; vias?: string[];
+}
+const FILTER_KEY = (demoMode ? 'demo.' : 'fea.') + 'reportFilters';
+function loadFilters(): SavedFilters {
+  try {
+    const f = JSON.parse(localStorage.getItem(FILTER_KEY) || '{}') as SavedFilters;
+    // a custom range belongs to its year; drop it if it no longer fits
+    if (f.per?.kind === 'custom' && (!f.year || !f.per.from?.startsWith(f.year))) f.per = { kind: 'year' };
+    return f && typeof f === 'object' ? f : {};
+  } catch {
+    return {};
+  }
+}
+function saveFilters(f: SavedFilters) {
+  try { localStorage.setItem(FILTER_KEY, JSON.stringify(f)); } catch { /* private mode: not remembered */ }
+}
+
 /** same dates n years earlier (29 Feb → 28 Feb) */
 function shiftYear(r: Range, n: number): Range {
   const sh = (d: string) => { const [y, m, dd] = parts(d); return clampDay(y + n, m, dd); };
@@ -50,17 +70,22 @@ export default function Reports() {
   const today = todayISO();
   const years = useYears(entries);
 
-  const [year, setYear] = useState(today.slice(0, 4));
-  const [who, setWho] = useState<string>('');
-  const [lens, setLens] = useState<Lens>('inout');
-  const [selMonthRaw, setSelMonth] = useState<number>(() => +today.slice(5, 7));
-  const [selCat, setSelCat] = useState<string | null>(null);
-  const [heatSort, setHeatSort] = useState<'big' | 'change'>('big');
+  // filters are remembered on this device and come back the next time Reports opens
+  const [saved0] = useState(loadFilters);
+  const [year, setYear] = useState(saved0.year || today.slice(0, 4));
+  const [who, setWho] = useState<string>(saved0.who || '');
+  const [lens, setLens] = useState<Lens>(saved0.lens || 'inout');
+  const [selMonthRaw, setSelMonth] = useState<number>(() => saved0.selMonth || +today.slice(5, 7));
+  const [selCat, setSelCat] = useState<string | null>(saved0.selCat || null);
+  const [heatSort, setHeatSort] = useState<'big' | 'change'>(saved0.heatSort || 'big');
   const [heatAll, setHeatAll] = useState(false);
 
-  const [per, setPer] = useState<PeriodSel>({ kind: 'year' });
-  const [cats, setCats] = useState<string[]>([]);
-  const [vias, setVias] = useState<string[]>([]);
+  const [per, setPer] = useState<PeriodSel>(saved0.per || { kind: 'year' });
+  const [cats, setCats] = useState<string[]>(saved0.cats || []);
+  const [vias, setVias] = useState<string[]>(saved0.vias || []);
+  useEffect(() => {
+    saveFilters({ year, who, lens, selMonth: selMonthRaw, selCat, heatSort, per, cats, vias });
+  }, [year, who, lens, selMonthRaw, selCat, heatSort, per, cats, vias]);
 
   const person = who || null;
   // chosen period inside the chosen year (never past today) and the same days one year earlier
