@@ -5,6 +5,7 @@ import { INCOME_CATS, kind } from '../lib/rules';
 import { dayName, todayISO } from '../lib/dates';
 import { eur, parseAmount, round2 } from '../lib/format';
 import { Card, Icon, Seg, go, usePhone } from '../components/ui';
+import { demoMode } from '../config';
 
 type Mode = 'exp' | 'rec';
 const INCOME_NAMES = INCOME_CATS.map((c) => c.cat);
@@ -55,7 +56,10 @@ export default function AddEntry() {
     setVia(INCOME_CATS.find((x) => x.cat === c)!.via);
   };
 
-  const save = (another: boolean) => {
+  const [saving, setSaving] = useState(false);
+
+  const save = async (another: boolean) => {
+    if (saving) return;
     if (!(amount > 0)) { setErr('Enter an amount'); amtRef.current?.focus(); return; }
     if (useNet && backAmt > amount) { setErr('Money back is more than the amount paid'); return; }
     const e: Entry = {
@@ -65,18 +69,31 @@ export default function AddEntry() {
       note: note.trim(),
     };
     if (rec && kind(e) === 'expense') { setErr(`${cat} must be received via ${INCOME_CATS.find((x) => x.cat === cat)?.via}`); return; }
-    addEntry(e);
-    const msg = `Saved · ${cat} · ${person} · ${via} · ${eur(rec ? amount : useNet ? netV : amount)}`;
-    toast(msg, 'ok', () => deleteEntry(e));
+    setErr('');
+    setSaving(true);
+    try {
+      await addEntry(e);
+    } catch (x) {
+      setSaving(false);
+      const why = (x as Error).message;
+      setErr(`Not saved: ${why}`);
+      toast(`Not saved – ${why}`, 'error');
+      return;
+    }
+    setSaving(false);
+    const where = demoMode ? 'demo – not in Excel' : 'in Excel';
+    toast(`✓ Saved ${where} · ${cat} · ${eur(rec ? amount : useNet ? netV : amount)}`, 'ok', () => {
+      deleteEntry(e).then(() => toast('Entry removed again'), (x) => toast(`Could not undo – ${(x as Error).message}`, 'error'));
+    });
     if (another) {
-      setAmt(''); setBack(''); setShowBack(false); setNote(''); setErr('');
+      setAmt(''); setBack(''); setShowBack(false); setNote('');
       amtRef.current?.focus();
     } else {
       go('/');
     }
   };
 
-  const saveLabel = (rec ? 'Save received' : 'Save expense') + (useNet ? ` · net ${eur(netV)}` : amount ? ` · ${eur(amount)}` : '');
+  const saveLabel = saving ? 'Saving to Excel…' : (rec ? 'Save received' : 'Save expense') + (useNet ? ` · net ${eur(netV)}` : amount ? ` · ${eur(amount)}` : '');
 
   const filteredAll = expenseCats.filter((c) => c.name.toLowerCase().includes(q.toLowerCase()));
 
@@ -181,11 +198,11 @@ export default function AddEntry() {
         <input id="note" className="inp" placeholder="e.g. Delhaize" value={note} onChange={(e) => setNote(e.target.value)} />
       </div>
 
-      {err && <div className="delta bad" style={{ alignSelf: 'flex-start', fontSize: 13 }}>{err}</div>}
+      {err && <div className="delta bad" role="alert" style={{ alignSelf: 'stretch', fontSize: 14, whiteSpace: 'normal', padding: '10px 14px', borderRadius: 12 }}>{err}</div>}
 
       <div style={{ display: 'flex', gap: 10, flexDirection: phone ? 'column' : 'row', ...(phone ? { position: 'sticky', bottom: -16, background: 'var(--card)', padding: '12px 0 16px', margin: '0 0 -16px', borderTop: '1px solid var(--line)' } : {}) }}>
-        <button type="button" className="btn pri big" style={{ flex: phone ? 'none' : 2 }} onClick={() => save(false)}>{saveLabel}</button>
-        <button type="button" className="btn big" style={{ flex: phone ? 'none' : 1, height: phone ? 48 : undefined }} onClick={() => save(true)}>Save &amp; add another</button>
+        <button type="button" className="btn pri big" style={{ flex: phone ? 'none' : 2 }} disabled={saving} onClick={() => save(false)}>{saveLabel}</button>
+        <button type="button" className="btn big" style={{ flex: phone ? 'none' : 1, height: phone ? 48 : undefined }} disabled={saving} onClick={() => save(true)}>Save &amp; add another</button>
       </div>
     </>
   );

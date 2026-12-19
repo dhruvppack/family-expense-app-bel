@@ -166,7 +166,7 @@ export function sync(): Promise<void> {
       set(K + 'settings', state.settings);
       persist();
     } catch (e) {
-      emit({ sync: { ...state.sync, state: 'error', error: (e as Error).message } });
+      emit({ sync: { ...state.sync, state: 'error', error: friendlyError(e) } });
     } finally {
       syncing = null;
     }
@@ -219,35 +219,50 @@ async function runOp(op: Op) {
   else await (await G()).deleteEntry(op.entry);
 }
 
-async function flushOutbox() {
-  while (state.outbox.length) {
-    const op = state.outbox[0];
-    await runOp(op);
-    emit({ outbox: state.outbox.slice(1) });
-    if (op.type !== 'delete') emit({ entries: state.entries.map((e) => (e.id === op.entry.id ? { ...e, pending: false } : e)) });
-    persist();
-  }
+/** plain-language reason why Excel refused a change */
+export function friendlyError(e: unknown): string {
+  const err = e as { status?: number; message?: string; name?: string };
+  if (!navigator.onLine || err.name === 'TypeError') return 'No internet connection';
+  if (err.status === 423) return 'The Excel file is open (locked) – close it in Excel and try again';
+  if (err.status === 401 || err.status === 403) return 'No access – sign out and sign in again';
+  if (err.status === 404) return 'Excel file or table not found – check the file in SharePoint';
+  if (err.status === 429 || err.status === 503 || err.status === 504) return 'Microsoft is busy – try again in a moment';
+  return err.message || 'Unknown error';
 }
 
-/** optimistic write: screen updates at once, Excel follows */
+/** changes queued by an older version of the app: try once, never let one block the others */
+async function flushOutbox() {
+  if (!state.outbox.length) return;
+  const ops = state.outbox;
+  emit({ outbox: [] });
+  let failed = 0;
+  for (const op of ops) {
+    try {
+      await runOp(op);
+    } catch {
+      failed++;
+    }
+  }
+  persist();
+  if (failed) toast(`${failed} older change(s) could not be written to Excel and were skipped`, 'error');
+}
+
+/** write one change to Excel; throws a plain-language error so the screen can say "not saved" */
 async function write(op: Op) {
   if (demoMode) {
     persist();
     return;
   }
-  emit({ outbox: [...state.outbox, op] });
-  persist();
   if (syncing) await syncing.catch(() => undefined);
+  emit({ sync: { ...state.sync, state: 'syncing' } });
   try {
-    emit({ sync: { ...state.sync, state: 'syncing' } });
-    await flushOutbox();
+    await runOp(op);
     emit({ sync: { state: 'idle', last: Date.now() } });
     persist();
   } catch (e) {
-    emit({
-      sync: { ...state.sync, state: 'error', error: (e as Error).message },
-      toast: { msg: 'Saved on this device – will write to Excel when back online', kind: 'error' },
-    });
+    const msg = friendlyError(e);
+    emit({ sync: { ...state.sync, state: 'error', error: msg } });
+    throw new Error(msg);
   }
 }
 
@@ -256,37 +271,46 @@ const strip = (e: Entry): Entry => {
   return rest as Entry;
 };
 
-export function addEntry(e: Entry) {
+/** add an entry; resolves when it is in Excel, rejects (and removes it again) when it is not */
+export async function addEntry(e: Entry) {
   const entry = { ...strip(e), id: e.id || newId(), pending: !demoMode };
   emit({ entries: sortEntries([...state.entries, entry]) });
+  try {
+    await write({ type: 'add', entry: strip(entry) });
+  } catch (err) {
+    emit({ entries: state.entries.filter((x) => x.id !== entry.id) });
+    persist();
+    throw err;
+  }
+  emit({ entries: state.entries.map((x) => (x.id === entry.id ? { ...x, pending: false } : x)) });
   if (entry.category && kindIsExpense(entry)) bumpRecent(entry.category);
-  return write({ type: 'add', entry: strip(entry) });
+  persist();
 }
 
-export function updateEntry(old: Entry, next: Entry) {
+export async function updateEntry(old: Entry, next: Entry) {
   const entry = { ...strip(next), id: old.id, pending: !demoMode };
   emit({ entries: sortEntries(state.entries.map((e) => (e.id === old.id ? entry : e))) });
-  // if the old row is still waiting to be added, just change the queued add
-  const queued = state.outbox.findIndex((o) => o.type === 'add' && o.entry.id === old.id);
-  if (queued > 0) {
-    const ob = [...state.outbox];
-    ob[queued] = { type: 'add', entry: strip(entry) };
-    emit({ outbox: ob });
+  try {
+    await write({ type: 'update', old: strip(old), entry: strip(entry) });
+  } catch (err) {
+    emit({ entries: sortEntries(state.entries.map((e) => (e.id === old.id ? old : e))) });
     persist();
-    return Promise.resolve();
+    throw err;
   }
-  return write({ type: 'update', old: strip(old), entry: strip(entry) });
+  emit({ entries: state.entries.map((x) => (x.id === entry.id ? { ...x, pending: false } : x)) });
+  persist();
 }
 
-export function deleteEntry(e: Entry) {
+export async function deleteEntry(e: Entry) {
   emit({ entries: state.entries.filter((x) => x.id !== e.id) });
-  const queued = state.outbox.findIndex((o) => o.type === 'add' && o.entry.id === e.id);
-  if (queued > 0) {
-    emit({ outbox: state.outbox.filter((_, i) => i !== queued) });
+  try {
+    await write({ type: 'delete', entry: strip(e) });
+  } catch (err) {
+    emit({ entries: sortEntries([...state.entries, e]) });
     persist();
-    return Promise.resolve();
+    throw err;
   }
-  return write({ type: 'delete', entry: strip(e) });
+  persist();
 }
 
 function kindIsExpense(e: Entry) {
@@ -344,7 +368,7 @@ let toastTimer: ReturnType<typeof setTimeout> | undefined;
 export function toast(msg: string, kind: Toast['kind'] = 'ok', undo?: () => void) {
   clearTimeout(toastTimer);
   emit({ toast: { msg, kind, undo } });
-  toastTimer = setTimeout(() => emit({ toast: null }), undo ? 6000 : 3500);
+  toastTimer = setTimeout(() => emit({ toast: null }), kind === 'error' ? 9000 : undo ? 6000 : 3500);
 }
 export const closeToast = () => emit({ toast: null });
 

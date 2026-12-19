@@ -184,7 +184,7 @@ function SummarySheet({ e, onEdit, onClose }: { e: Entry; onEdit: () => void; on
         <button className="btn pri" onClick={onEdit}><Icon n="edit" size={18} />Edit entry</button>
       </div>
       <button className="btn" onClick={onClose}>Close</button>
-      {confirm && <Confirm title="Delete this entry?" text={`${e.category} · ${fmtDate(e.date)} will be removed from the Excel file.`} ok="Delete" onCancel={() => setConfirm(false)} onOk={() => { deleteEntry(e); toast('Entry deleted'); onClose(); }} />}
+      {confirm && <Confirm title="Delete this entry?" text={`${e.category} · ${fmtDate(e.date)} will be removed from the Excel file.`} ok="Delete" onCancel={() => setConfirm(false)} onOk={() => { onClose(); deleteEntry(e).then(() => toast('✓ Entry deleted from Excel'), (x) => toast(`Not deleted – ${(x as Error).message}`, 'error')); }} />}
     </>
   );
 }
@@ -201,9 +201,21 @@ function EditForm({ entry, onSaved, onDeleted, onCancel, inSheet }: { entry: Ent
   const set = (k: keyof typeof v) => (val: string) => setV({ ...v, [k]: val });
   const withCur = (list: string[], cur: string) => (list.includes(cur) ? list : [cur, ...list]);
 
-  const save = () => {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const save = async () => {
     const next: Entry = { ...entry, date: v.date, person: v.person, via: v.via, category: v.category, note: v.note.trim(), spent: income ? null : sp || null, received: rc || null };
-    updateEntry(entry, next);
+    setBusy(true); setErr('');
+    try {
+      await updateEntry(entry, next);
+    } catch (x) {
+      setBusy(false);
+      setErr(`Not saved: ${(x as Error).message}`);
+      toast(`Not saved – ${(x as Error).message}`, 'error');
+      return;
+    }
+    setBusy(false);
+    toast(demoMode ? '✓ Saved (demo – not in Excel)' : '✓ Changes saved to Excel');
     onSaved();
   };
 
@@ -232,11 +244,12 @@ function EditForm({ entry, onSaved, onDeleted, onCancel, inSheet }: { entry: Ent
       {income && <div style={{ fontSize: 14 }} className="rec">Income · {INCOME_CATS.find((x) => x.cat === v.category)?.tag}</div>}
       <label className="field"><span className="flabel">Place / Note</span><input className="inp" value={v.note} onChange={(e) => set('note')(e.target.value)} /></label>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-        <button className="btn pri" style={{ flex: 2, height: inSheet ? 56 : 44 }} disabled={!dirty} onClick={save}>Save changes</button>
+        <button className="btn pri" style={{ flex: 2, height: inSheet ? 56 : 44 }} disabled={!dirty || busy} onClick={save}>{busy ? 'Saving to Excel…' : 'Save changes'}</button>
         {dirty && !inSheet && <button className="btn" onClick={() => setV(init)}>Cancel</button>}
         <button className="btn danger" onClick={() => setConfirm(true)}><Icon n="trash" size={18} />Delete</button>
       </div>
-      {confirm && <Confirm title="Delete this entry?" text={`${entry.category} · ${fmtDate(entry.date)} · ${eur(net(entry) || entry.received || 0)} will be removed from the Excel file.`} ok="Delete" onCancel={() => setConfirm(false)} onOk={() => { deleteEntry(entry); toast('Entry deleted'); setConfirm(false); onDeleted(); }} />}
+      {confirm && <Confirm title="Delete this entry?" text={`${entry.category} · ${fmtDate(entry.date)} · ${eur(net(entry) || entry.received || 0)} will be removed from the Excel file.`} ok="Delete" onCancel={() => setConfirm(false)} onOk={() => { setConfirm(false); onDeleted(); deleteEntry(entry).then(() => toast('✓ Entry deleted from Excel'), (x) => toast(`Not deleted – ${(x as Error).message}`, 'error')); }} />}
+      {err && <div className="delta bad" role="alert" style={{ whiteSpace: 'normal', fontSize: 14, padding: '10px 14px', borderRadius: 12 }}>{err}</div>}
       <span className="note" style={{ fontSize: 12 }}>Changes are written back to the same row in Excel.</span>
     </Card>
   );

@@ -34,6 +34,17 @@ function SyncBox() {
   );
 }
 
+function SyncError() {
+  const sy = useStore((s) => s.sync);
+  if (demoMode || sy.state !== 'error') return null;
+  return (
+    <div role="alert" className="noprint" style={{ background: 'var(--bad-bg)', color: 'var(--bad)', padding: '10px 16px', paddingTop: 'max(10px, env(safe-area-inset-top))', display: 'flex', gap: 12, alignItems: 'center', fontSize: 14, flex: 'none' }}>
+      <span style={{ flex: 1 }}><b>Not connected to Excel:</b> {sy.error}</span>
+      <button className="btn" style={{ height: 36 }} onClick={() => sync()}>Try again</button>
+    </div>
+  );
+}
+
 function SignIn() {
   const authError = useStore((s) => s.authError);
   return (
@@ -96,6 +107,7 @@ export default function App() {
         <SyncBox />
       </aside>
       <main className="main">
+        <SyncError />
         <Suspense fallback={<div className="loading muted">Loading…</div>}>{page}</Suspense>
       </main>
       {phone && path !== '/add' && (
