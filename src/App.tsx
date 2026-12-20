@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react';
+import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { useStore, sync, signIn, getState } from './lib/store';
 import { Icon, Toast, useRoute, usePhone } from './components/ui';
 import { demoMode } from './config';
@@ -6,9 +6,52 @@ import Dashboard from './pages/Dashboard';
 import AddEntry from './pages/AddEntry';
 import Transactions from './pages/Transactions';
 
+// After an update the old screen files are gone from the server. Reload once to get the new version
+// instead of showing a blank screen.
+function reloadForUpdate(): boolean {
+  const last = +(sessionStorage.getItem('fea.updateReload') || 0);
+  if (Date.now() - last < 30000) return false; // already tried just now
+  sessionStorage.setItem('fea.updateReload', String(Date.now()));
+  location.reload();
+  return true;
+}
+window.addEventListener('vite:preloadError', (e) => {
+  if (reloadForUpdate()) e.preventDefault();
+});
+const isChunkError = (e: unknown) => /dynamically imported module|Importing a module script failed|Failed to fetch|error loading dynamically/i.test(String((e as Error)?.message || e));
+function lazyPage<T extends { default: React.ComponentType }>(load: () => Promise<T>) {
+  return lazy(() => load().catch((e) => {
+    if (isChunkError(e) && reloadForUpdate()) return new Promise<T>(() => undefined);
+    throw e;
+  }));
+}
+
 // heavier, less used screens load on demand
-const Reports = lazy(() => import('./pages/Reports'));
-const Settings = lazy(() => import('./pages/Settings'));
+const Reports = lazyPage(() => import('./pages/Reports'));
+const Settings = lazyPage(() => import('./pages/Settings'));
+
+/** never a blank screen: show what went wrong and a Reload button */
+class ScreenGuard extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    const { error } = this.state;
+    if (!error) return this.props.children;
+    const update = isChunkError(error);
+    return (
+      <div style={{ padding: 24, display: 'flex', justifyContent: 'center' }}>
+        <div className="card" style={{ maxWidth: 420, width: '100%', alignItems: 'center', textAlign: 'center', gap: 12 }}>
+          <b style={{ fontSize: 18 }}>{update ? 'A new version of the app is ready' : 'This screen could not be shown'}</b>
+          <span className="muted" style={{ fontSize: 14 }}>{update ? 'Reload to continue with the latest version.' : String(error.message || error).slice(0, 200)}</span>
+          <button className="btn pri" onClick={() => location.reload()}>Reload app</button>
+          <a className="link" href="#/" onClick={() => this.setState({ error: null })}>Back to Dashboard</a>
+        </div>
+      </div>
+    );
+  }
+}
 
 const NAV: [string, string, string, string][] = [
   ['/', 'Dashboard', 'home', 'Home'],
@@ -108,7 +151,9 @@ export default function App() {
       </aside>
       <main className="main">
         <SyncError />
-        <Suspense fallback={<div className="loading muted">Loading…</div>}>{page}</Suspense>
+        <ScreenGuard key={path}>
+          <Suspense fallback={<div className="loading muted">Loading…</div>}>{page}</Suspense>
+        </ScreenGuard>
       </main>
       {phone && path !== '/add' && (
         <nav className="tabs" aria-label="Main">
