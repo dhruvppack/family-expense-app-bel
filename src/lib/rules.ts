@@ -47,7 +47,8 @@ export function incomeTag(e: Entry): string {
 
 /** Date an income row "counts" on. Salary counts for the month after its date. */
 export function incomeDate(e: Entry, salaryNextMonth: boolean): string {
-  if (salaryNextMonth && kind(e) === 'salary') {
+  // salary and meal cheques (Sodexo, Monizze) received this month pay for next month
+  if (salaryNextMonth && (kind(e) === 'salary' || kind(e) === 'meal')) {
     const next = addMonths(monthKey(e.date), 1);
     return next + '-01';
   }

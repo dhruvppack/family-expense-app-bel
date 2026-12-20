@@ -44,17 +44,21 @@ describe('summaries', () => {
   ];
   it('salary of 27/11 pays for December', () => {
     const s = summarize(rows, { start: '2026-12-01', end: '2026-12-31' }, { salaryNextMonth: true });
-    expect(s.money).toBe(4000 + 300 + 168);
+    // salary of 27/11 counts for December; the Sodexo of 06/12 counts for January
+    expect(s.money).toBe(4000 + 300);
     expect(s.spent).toBe(1200 + 20 + 50);
     expect(s.fixed).toBe(1200);
     expect(s.variable).toBe(70);
     expect(s.mealUsed).toBe(20);
-    expect(s.mealSodexo).toBe(168);
+    expect(s.mealSodexo).toBe(0);
+    const jan = summarize(rows, { start: '2027-01-01', end: '2027-01-31' }, { salaryNextMonth: true });
+    expect(jan.mealSodexo).toBe(168);
+    expect(jan.salary).toBe(4100);
   });
   it('person filter keeps family money', () => {
     const s = summarize(rows, { start: '2026-12-01', end: '2026-12-31' }, { salaryNextMonth: true, person: 'Riddhi' });
     expect(s.spent).toBe(50);
-    expect(s.money).toBe(4468);
+    expect(s.money).toBe(4300);
   });
 });
 

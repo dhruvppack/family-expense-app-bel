@@ -95,8 +95,8 @@ export default function Settings() {
                   <button className="ibtn" aria-label="Raise target" onClick={() => updateSettings({ savingsTarget: Math.min(100, s.savingsTarget + 5) })}>+</button>
                 </div>
               </Row>
-              <Row label="Salary counts for the next month" sub="Salary of 27/11 pays for December">
-                <button className={'switch' + (s.salaryNextMonth ? ' on' : '')} role="switch" aria-checked={s.salaryNextMonth} aria-label="Salary counts for the next month" onClick={() => updateSettings({ salaryNextMonth: !s.salaryNextMonth })} />
+              <Row label="Salary and meal cheques count for the next month" sub="Salary or Sodexo/Monizze of 27/11 pays for December">
+                <button className={'switch' + (s.salaryNextMonth ? ' on' : '')} role="switch" aria-checked={s.salaryNextMonth} aria-label="Salary and meal cheques count for the next month" onClick={() => updateSettings({ salaryNextMonth: !s.salaryNextMonth })} />
               </Row>
             </Card>
 

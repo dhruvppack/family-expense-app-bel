@@ -105,7 +105,7 @@ export default function Dashboard() {
     { label: spentLabel + (filtered ? ' · filtered' : ''), v: eur(s.spent), d: `${arrow(dSpent)}${pct(Math.abs(dSpent))}`, t: tone(dSpent, false), note: vs, hl: true },
     { label: isC ? 'Money for the period' : isM ? 'Money for this month' : 'Money for the year', v: eur(sAll.money), d: `${arrow(dMoney)}${pct(Math.abs(dMoney))}`, t: tone(dMoney, true), note: vs, sub: moneyNote },
     { label: leftLabel, v: eur(left), d: eur(dLeft, { sign: true, dec: false }), t: tone(dLeft, true), note: vs, sub: `Money for the ${unit} − all spending`, red: overspent },
-    { label: 'Meal cheques received', v: eur(sAll.mealSodexo + sAll.mealMonizze), d: `Used ${eur(s.mealUsed, { dec: false })}`, t: 'flat' as Tone, note: '', sub: `Sodexo ${eur(sAll.mealSodexo, { dec: false })} · Monizze ${eur(sAll.mealMonizze, { dec: false })}` },
+    { label: 'Meal cheques received', v: eur(sAll.mealSodexo + sAll.mealMonizze), d: `Used ${eur(s.mealUsed, { dec: false })}`, t: 'flat' as Tone, note: '', sub: `Sodexo ${eur(sAll.mealSodexo, { dec: false })} · Monizze ${eur(sAll.mealMonizze, { dec: false })}${isM && settings.salaryNextMonth ? ` · received in ${salaryFrom}` : ''}` },
     { label: 'Average per day', v: eur(avg), d: `${arrow(dAvg)}${pct(Math.abs(dAvg))}`, t: tone(dAvg, false), note: vs, sub: `${days} days` },
   ];
 
@@ -228,7 +228,7 @@ export default function Dashboard() {
         {current && isM && settings.salaryNextMonth && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, background: 'var(--card)', border: '1px dashed #B7DFC3', borderRadius: 14, padding: '10px 16px', fontSize: 13, color: 'var(--ink2)' }}>
             <Icon n="M12 19V5M5 12l7-7 7 7" size={18} style={{ color: 'var(--rec)' }} />
-            <span>Salary arriving at the end of {monthName} counts towards <b>{MONTHS[+addMonths(period.key, 1).slice(5, 7) - 1]}</b>.</span>
+            <span>Salary and meal cheques arriving in {monthName} count towards <b>{MONTHS[+addMonths(period.key, 1).slice(5, 7) - 1]}</b>.</span>
           </div>
         )}
 
